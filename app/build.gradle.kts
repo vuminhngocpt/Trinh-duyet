@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val geckoVersion: String = providers.gradleProperty("geckoViewVersion")
+    .orElse("REPLACE_WITH_GECKOVIEW_VERSION")
+    .get()
+
 android {
     namespace = "com.example.litebrowser"
     compileSdk = 34
@@ -45,10 +49,32 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters
+                .find { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            val baseCode = android.defaultConfig.versionCode ?: 1
+            output.versionCode.set(
+                when (abi) {
+                    "armeabi-v7a" -> baseCode * 10 + 1
+                    "arm64-v8a" -> baseCode * 10 + 2
+                    else -> baseCode
+                }
+            )
+        }
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
 
-    // Dùng artifact chung hoặc khớp đúng build-id có trên maven.mozilla.org
-    implementation("org.mozilla.geckoview:geckoview:133.0.20241126140620")
+    // Nếu bản GeckoView bạn chọn publish theo ABI:
+    // implementation("org.mozilla.geckoview:geckoview-armeabi-v7a:$geckoVersion")
+    // implementation("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoVersion")
+
+    // Hoặc dùng gói omni/release khớp với phiên bản có thật trên maven.mozilla.org:
+    implementation("org.mozilla.geckoview:geckoview-omni:$geckoVersion")
 }
