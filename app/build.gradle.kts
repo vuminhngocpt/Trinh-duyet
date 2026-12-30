@@ -48,6 +48,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("org.mozilla.geckoview:geckoview-armeabi-v7a:128.0.20240704191435")
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:128.0.20240704191435")
+
+    // Dùng artifact chung hoặc khớp đúng build-id có trên maven.mozilla.org
+    implementation("org.mozilla.geckoview:geckoview:133.0.20241126140620")
 }
