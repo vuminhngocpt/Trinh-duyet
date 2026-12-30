@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -22,7 +23,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -33,6 +33,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.ImageViewCompat
 import org.json.JSONTokener
 import java.io.UnsupportedEncodingException
 import java.net.URLEncoder
@@ -47,8 +48,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var prefs: SharedPreferences
 
+    private lateinit var themedIcons: List<ImageButton>
+
     private var isDesktopMode = false
-    private var isDarkMode = false
+    private var isDarkMode = true
     private lateinit var defaultUserAgent: String
 
     companion object {
@@ -66,7 +69,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        isDarkMode = prefs.getBoolean(KEY_DARK_MODE, false)
+        isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true)
 
         rootLayout = findViewById(R.id.rootLayout)
         topBar = findViewById(R.id.topBar)
@@ -77,14 +80,19 @@ class MainActivity : AppCompatActivity() {
 
         val btnHome = findViewById<ImageButton>(R.id.btnHome)
         val btnReload = findViewById<ImageButton>(R.id.btnReload)
-        val btnTranslate = findViewById<Button>(R.id.btnTranslate)
+        val btnTranslate = findViewById<LinearLayout>(R.id.btnTranslate)
         val btnBack = findViewById<ImageButton>(R.id.btnBack)
         val btnForward = findViewById<ImageButton>(R.id.btnForward)
         val btnBookmark = findViewById<ImageButton>(R.id.btnBookmark)
+        val btnReader = findViewById<ImageButton>(R.id.btnReader)
         val btnDownloads = findViewById<ImageButton>(R.id.btnDownloads)
         val btnMenu = findViewById<ImageButton>(R.id.btnMenu)
 
-        // Tối ưu hóa WebView cho máy cấu hình yếu
+        themedIcons = listOf(
+            btnHome, btnReload, btnBack, btnForward,
+            btnBookmark, btnReader, btnDownloads, btnMenu
+        )
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -98,7 +106,6 @@ class MainActivity : AppCompatActivity() {
             defaultUserAgent = userAgentString
         }
 
-        // Quản lý tải trang trong app & bắt lỗi tránh màn hình trắng
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
@@ -135,7 +142,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Xử lý tải file trực tiếp qua DownloadManager của hệ thống
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             try {
                 val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
@@ -157,7 +163,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Xử lý Enter / Go trên bàn phím
         etUrl.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
                 actionId == EditorInfo.IME_ACTION_DONE ||
@@ -177,6 +182,7 @@ class MainActivity : AppCompatActivity() {
         btnForward.setOnClickListener { if (webView.canGoForward()) webView.goForward() }
         btnTranslate.setOnClickListener { translateCurrentPage() }
         btnBookmark.setOnClickListener { saveBookmark() }
+        btnReader.setOnClickListener { openReaderMode() }
         btnDownloads.setOnClickListener {
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
         }
@@ -287,20 +293,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyTheme() {
+        val iconColor = if (isDarkMode) Color.parseColor("#E8EAED") else Color.parseColor("#3C4043")
+        val tintList = ColorStateList.valueOf(iconColor)
+
         if (isDarkMode) {
             rootLayout.setBackgroundColor(Color.parseColor("#121212"))
             topBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
             bottomBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
-            etUrl.setBackgroundColor(Color.parseColor("#2C2C2C"))
+            etUrl.setBackgroundResource(R.drawable.bg_url_bar_dark)
             etUrl.setTextColor(Color.parseColor("#FFFFFF"))
             etUrl.setHintTextColor(Color.parseColor("#9AA0A6"))
         } else {
             rootLayout.setBackgroundColor(Color.parseColor("#FFFFFF"))
             topBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
             bottomBar.setBackgroundColor(Color.parseColor("#F8F9FA"))
-            etUrl.setBackgroundColor(Color.parseColor("#FFFFFF"))
+            etUrl.setBackgroundResource(R.drawable.bg_url_bar_light)
             etUrl.setTextColor(Color.parseColor("#202124"))
             etUrl.setHintTextColor(Color.parseColor("#5F6368"))
+        }
+
+        themedIcons.forEach { btn ->
+            ImageViewCompat.setImageTintList(btn, tintList)
         }
     }
 
