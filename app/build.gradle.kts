@@ -15,8 +15,7 @@ android {
         versionName = "1.1"
 
         ndk {
-            // Chỉ giữ kiến trúc CPU cần thiết để tránh nhân đôi thư viện native trong APK
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
     }
 
@@ -44,6 +43,6 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    // GeckoView độc lập, thay cho Android System WebView
+    implementation("org.mozilla.geckoview:geckoview-armeabi-v7a:128.0.20240704191435")
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:128.0.20240704191435")
 }
