@@ -58,8 +58,6 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_DARK_MODE = "dark_mode"
-        private const val DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -69,7 +67,7 @@ class MainActivity : AppCompatActivity() {
                 runtimeInstance ?: GeckoRuntime.create(
                     context.applicationContext,
                     GeckoRuntimeSettings.Builder()
-                        .remoteDebugging(false)
+                        .remoteDebuggingEnabled(false)
                         .build()
                 ).also { runtimeInstance = it }
             }
@@ -176,6 +174,20 @@ class MainActivity : AppCompatActivity() {
                     GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
             }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: WebRequestError
+            ): GeckoResult<String>? {
+                val html = """
+                    <html><body style='font-family:sans-serif;text-align:center;padding:40px;'>
+                    <h3>Không thể tải trang web</h3>
+                    <p style='color:#666;'>Vui lòng kiểm tra kết nối mạng và thử lại.</p>
+                    </body></html>
+                """.trimIndent()
+                return GeckoResult.fromValue("data:text/html;charset=utf-8," + Uri.encode(html))
+            }
         }
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
@@ -222,59 +234,6 @@ class MainActivity : AppCompatActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                 }
-            }
-        }
-
-        // Bắt lỗi tải trang để tránh đứng màn hình
-        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLocationChange(
-                session: GeckoSession,
-                url: String?,
-                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
-                hasUserGesture: Boolean
-            ) {
-                url?.let {
-                    currentUrl = it
-                    etUrl.setText(it)
-                }
-            }
-
-            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                this@MainActivity.canGoBack = canGoBack
-            }
-
-            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                this@MainActivity.canGoForward = canGoForward
-            }
-
-            override fun onLoadRequest(
-                session: GeckoSession,
-                request: GeckoSession.NavigationDelegate.LoadRequest
-            ): GeckoResult<AllowOrDeny>? {
-                val uri = request.uri
-                if (uri.startsWith("http://") || uri.startsWith("https://")) {
-                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                }
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
-                } catch (_: Exception) {
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
-                }
-            }
-
-            override fun onLoadError(
-                session: GeckoSession,
-                uri: String?,
-                error: WebRequestError
-            ): GeckoResult<String>? {
-                val html = """
-                    <html><body style='font-family:sans-serif;text-align:center;padding:40px;'>
-                    <h3>Không thể tải trang web</h3>
-                    <p style='color:#666;'>Vui lòng kiểm tra kết nối mạng và thử lại.</p>
-                    </body></html>
-                """.trimIndent()
-                return GeckoResult.fromValue("data:text/html;charset=utf-8," + Uri.encode(html))
             }
         }
 
@@ -341,7 +300,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openReaderMode() {
-        // GeckoView không dùng evaluateJavascript kiểu WebView; mở bản xem tối giản qua Reader View / liên kết hiện tại
         var fontSize = 16f
         val scrollView = ScrollView(this)
         val textView = TextView(this).apply {
@@ -354,15 +312,20 @@ class MainActivity : AppCompatActivity() {
         }
         scrollView.addView(textView)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(currentTitle)
             .setView(scrollView)
-            .setPositiveButton("A+") { _, _ ->
+            .setPositiveButton("A+", null)
+            .setNegativeButton("Đóng", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                 fontSize += 2f
                 textView.textSize = fontSize
             }
-            .setNegativeButton("Đóng", null)
-            .show()
+        }
+        dialog.show()
     }
 
     private fun openDownloads() {
