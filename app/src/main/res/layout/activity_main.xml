@@ -3,8 +3,8 @@
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#FFFFFF">
+    android:background="#FFFFFF"
+    android:orientation="vertical">
 
     <LinearLayout
         android:id="@+id/topBar"
@@ -64,8 +64,8 @@
         android:progressTint="#1A73E8"
         android:visibility="gone" />
 
-    <WebView
-        android:id="@+id/webView"
+    <org.mozilla.geckoview.GeckoView
+        android:id="@+id/geckoView"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
