@@ -11,8 +11,13 @@ android {
         applicationId = "com.example.litebrowser"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+
+        ndk {
+            // Chỉ giữ kiến trúc CPU cần thiết để tránh nhân đôi thư viện native trong APK
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
@@ -39,4 +44,6 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // GeckoView độc lập, thay cho Android System WebView
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:128.0.20240704191435")
 }
