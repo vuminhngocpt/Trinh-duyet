@@ -29,15 +29,23 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Resolve GeckoView version
+      - name: Resolve compatible GeckoView version
         id: geckoview
         run: |
           set -euo pipefail
           XML=$(curl -fsSL --retry 3 --retry-delay 2 \
             https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-omni/maven-metadata.xml)
-          VER=$(printf '%s\n' "$XML" | sed -n 's/.*<latest>\(.*\)<\/latest>.*/\1/p' | head -n 1)
+
+          # Ưu tiên bản tương thích với compileSdk 34 / AGP 8.5.0
+          VER=$(printf '%s\n' "$XML" | grep -oE '<version>128\.[^<]+</version>' | sed -E 's/<\/?version>//g' | tail -n 1 || true)
           if [ -z "$VER" ]; then
-            VER=$(printf '%s\n' "$XML" | sed -n 's/.*<release>\(.*\)<\/release>.*/\1/p' | head -n 1)
+            VER=$(printf '%s\n' "$XML" | grep -oE '<version>13[0-3]\.[^<]+</version>' | sed -E 's/<\/?version>//g' | tail -n 1 || true)
+          fi
+          if [ -z "$VER" ]; then
+            VER=$(printf '%s\n' "$XML" | sed -n 's/.*<release>\(.*\)<\/release>.*/\1/p' | head -n 1 || true)
+          fi
+          if [ -z "$VER" ]; then
+            VER=$(printf '%s\n' "$XML" | sed -n 's/.*<latest>\(.*\)<\/latest>.*/\1/p' | head -n 1 || true)
           fi
           if [ -z "$VER" ]; then
             echo "Không lấy được phiên bản GeckoView từ maven.mozilla.org" >&2
