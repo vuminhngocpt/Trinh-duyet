@@ -80,7 +80,6 @@ class MainActivity : AppCompatActivity() {
 
         val btnHome = findViewById<ImageButton>(R.id.btnHome)
         val btnReload = findViewById<ImageButton>(R.id.btnReload)
-        val btnTranslate = findViewById<LinearLayout>(R.id.btnTranslate)
         val btnBack = findViewById<ImageButton>(R.id.btnBack)
         val btnForward = findViewById<ImageButton>(R.id.btnForward)
         val btnBookmark = findViewById<ImageButton>(R.id.btnBookmark)
@@ -180,7 +179,6 @@ class MainActivity : AppCompatActivity() {
         btnReload.setOnClickListener { webView.reload() }
         btnBack.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
         btnForward.setOnClickListener { if (webView.canGoForward()) webView.goForward() }
-        btnTranslate.setOnClickListener { translateCurrentPage() }
         btnBookmark.setOnClickListener { saveBookmark() }
         btnReader.setOnClickListener { openReaderMode() }
         btnDownloads.setOnClickListener {
@@ -321,35 +319,37 @@ class MainActivity : AppCompatActivity() {
         val popup = PopupMenu(this, view)
         popup.menu.apply {
             add(0, 1, 0, "Xem dấu trang")
-            add(0, 2, 1, if (isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
-            add(0, 3, 2, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
-            add(0, 4, 3, "Chế độ đọc sách")
-            add(0, 5, 4, "Tệp đã tải về")
-            add(0, 6, 5, "Xóa Cache (Giải phóng RAM)")
+            add(0, 2, 1, "Dịch trang web")
+            add(0, 3, 2, if (isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
+            add(0, 4, 3, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
+            add(0, 5, 4, "Chế độ đọc sách")
+            add(0, 6, 5, "Tệp đã tải về")
+            add(0, 7, 6, "Xóa Cache (Giải phóng RAM)")
         }
 
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> { showBookmarksDialog(); true }
-                2 -> {
+                2 -> { translateCurrentPage(); true }
+                3 -> {
                     isDesktopMode = !isDesktopMode
                     webView.settings.userAgentString =
                         if (isDesktopMode) DESKTOP_USER_AGENT else defaultUserAgent
                     webView.reload()
                     true
                 }
-                3 -> {
+                4 -> {
                     isDarkMode = !isDarkMode
                     prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode).apply()
                     applyTheme()
                     true
                 }
-                4 -> { openReaderMode(); true }
-                5 -> {
+                5 -> { openReaderMode(); true }
+                6 -> {
                     startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
                     true
                 }
-                6 -> {
+                7 -> {
                     webView.clearCache(true)
                     webView.clearHistory()
                     Toast.makeText(this, "Đã dọn dẹp Cache!", Toast.LENGTH_SHORT).show()
