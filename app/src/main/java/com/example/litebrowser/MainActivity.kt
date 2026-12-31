@@ -151,6 +151,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_DARK_MODE = "dark_mode"
+        private const val KEY_LAST_URL = "last_url"
         private const val REQUEST_STORAGE_PERMISSION = 1001
 
         @Volatile
@@ -223,7 +224,10 @@ class MainActivity : AppCompatActivity() {
 
         applyTheme()
 
-        tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
+        val initialUrl = prefs.getString(KEY_LAST_URL, HOME_URL)
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: HOME_URL
+        tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
         switchToTab(0)
     }
 
@@ -252,15 +256,17 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onPause() {
+        super.onPause()
+        val url = tabs.getOrNull(activeTabIndex)?.url
+        if (!url.isNullOrBlank() && url != "about:blank") {
+            prefs.edit().putString(KEY_LAST_URL, url).apply()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         pendingSurfaceRecovery = true
-        val current = session ?: return
-        try {
-            val method = current.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
-            method.invoke(current, false)
-        } catch (_: Exception) {
-        }
     }
 
     override fun onResume() {
@@ -268,34 +274,26 @@ class MainActivity : AppCompatActivity() {
         resetChromeBarsImmediate()
 
         val current = session
+        val savedUrl = currentTab().url
         if (current != null) {
             try {
                 if (!current.isOpen) {
                     current.open(getRuntime(this))
                 }
-            } catch (_: Exception) {
-            }
-
-            try {
-                val method = current.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
-                method.invoke(current, true)
-            } catch (_: Exception) {
-            }
-
-            if (pendingSurfaceRecovery || geckoView.session !== current) {
-                pendingSurfaceRecovery = false
-                geckoView.post {
-                    try {
-                        geckoView.releaseSession()
-                    } catch (_: Exception) {
-                    }
-                    try {
-                        geckoView.setSession(current)
+                if (geckoView.session !== current) {
+                    geckoView.setSession(current)
+                }
+                if (pendingSurfaceRecovery) {
+                    pendingSurfaceRecovery = false
+                    geckoView.post {
                         geckoView.invalidate()
-                    } catch (_: Exception) {
-                        switchToTab(activeTabIndex)
+                        if (savedUrl.startsWith("http") && etUrl.text.toString() == "about:blank") {
+                            etUrl.setText(savedUrl)
+                        }
                     }
                 }
+            } catch (_: Exception) {
+                switchToTab(activeTabIndex)
             }
         }
 
@@ -1058,10 +1056,13 @@ class MainActivity : AppCompatActivity() {
                     perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                     hasUserGesture: Boolean
                 ) {
-                    url?.let {
-                        currentTab().url = it
-                        etUrl.setText(it)
+                    if (url.isNullOrBlank()) return
+                    val tab = currentTab()
+                    if (url == "about:blank" && tab.url.startsWith("http")) {
+                        return
                     }
+                    tab.url = url
+                    etUrl.setText(url)
                 }
 
                 override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
