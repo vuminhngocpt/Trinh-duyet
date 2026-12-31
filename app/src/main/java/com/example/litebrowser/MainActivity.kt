@@ -172,14 +172,41 @@ class MainActivity : AppCompatActivity() {
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
 
-        private fun getRuntime(context: Context): GeckoRuntime {
-            return runtimeInstance ?: synchronized(this) {
-                runtimeInstance ?: GeckoRuntime.create(
-                    context.applicationContext,
-                    GeckoRuntimeSettings.Builder()
-                        .remoteDebuggingEnabled(false)
-                        .build()
-                ).also { runtimeInstance = it }
+        private fun toColorScheme(dark: Boolean): Int {
+            return if (dark) {
+                GeckoRuntimeSettings.COLOR_SCHEME_DARK
+            } else {
+                GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
+            }
+        }
+
+        private fun getRuntime(context: Context, darkMode: Boolean? = null): GeckoRuntime {
+            val existing = runtimeInstance
+            if (existing != null) {
+                if (darkMode != null) {
+                    applyRuntimeColorScheme(existing, darkMode)
+                }
+                return existing
+            }
+            return synchronized(this) {
+                runtimeInstance ?: run {
+                    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    val initialDark = darkMode ?: prefs.getBoolean(KEY_DARK_MODE, true)
+                    GeckoRuntime.create(
+                        context.applicationContext,
+                        GeckoRuntimeSettings.Builder()
+                            .remoteDebuggingEnabled(false)
+                            .preferredColorScheme(toColorScheme(initialDark))
+                            .build()
+                    ).also { runtimeInstance = it }
+                }
+            }
+        }
+
+        private fun applyRuntimeColorScheme(runtime: GeckoRuntime, dark: Boolean) {
+            try {
+                runtime.settings.preferredColorScheme = toColorScheme(dark)
+            } catch (_: Exception) {
             }
         }
     }
@@ -193,6 +220,7 @@ class MainActivity : AppCompatActivity() {
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true)
+        getRuntime(this, isDarkMode)
 
         rootLayout = findViewById(R.id.rootLayout)
         topBar = findViewById(R.id.topBar)
@@ -298,6 +326,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resetChromeBarsImmediate()
+        getRuntime(this, isDarkMode)
 
         val current = session
         val savedUrl = prefs.getString(KEY_LAST_URL, currentTab().url)
@@ -307,7 +336,7 @@ class MainActivity : AppCompatActivity() {
         if (current != null) {
             try {
                 if (!current.isOpen) {
-                    current.open(getRuntime(this))
+                    current.open(getRuntime(this, isDarkMode))
                 }
                 if (geckoView.session !== current) {
                     geckoView.setSession(current)
@@ -495,7 +524,7 @@ class MainActivity : AppCompatActivity() {
         closeCurrentSession()
         val newSession = createGeckoSession(tab.isDesktopMode)
         session = newSession
-        newSession.open(getRuntime(this))
+        newSession.open(getRuntime(this, isDarkMode))
         geckoView.setSession(newSession)
         newSession.loadUri(tab.url)
         updateTabButtonBadge()
@@ -1279,6 +1308,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyTheme() {
+        getRuntime(this, isDarkMode)
+
         val iconColor = if (isDarkMode) Color.parseColor("#E8EAED") else Color.parseColor("#3C4043")
         val tintList = ColorStateList.valueOf(iconColor)
 
