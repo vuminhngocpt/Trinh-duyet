@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
@@ -22,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -48,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var geckoView: org.mozilla.geckoview.GeckoView
     private lateinit var etUrl: EditText
     private lateinit var progressBar: ProgressBar
+    private lateinit var btnTabs: ImageButton
     private lateinit var prefs: SharedPreferences
 
     private lateinit var themedIcons: List<ImageButton>
@@ -96,7 +99,7 @@ class MainActivity : AppCompatActivity() {
         etUrl = findViewById(R.id.etUrl)
         progressBar = findViewById(R.id.progressBar)
 
-        val btnTabs = findViewById<ImageButton>(R.id.btnTabs)
+        btnTabs = findViewById(R.id.btnTabs)
         val btnReload = findViewById<ImageButton>(R.id.btnReload)
         val btnBack = findViewById<ImageButton>(R.id.btnBack)
         val btnForward = findViewById<ImageButton>(R.id.btnForward)
@@ -146,6 +149,7 @@ class MainActivity : AppCompatActivity() {
         newSession.open(getRuntime(this))
         geckoView.setSession(newSession)
         newSession.loadUri(tab.url)
+        updateTabButtonBadge()
     }
 
     private fun createNewTab(url: String = HOME_URL) {
@@ -314,6 +318,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateTabButtonBadge() {
+        val count = tabs.size.coerceAtMost(99)
+        val icon = ContextCompat.getDrawable(this, R.drawable.ic_tabs) ?: return
+        btnTabs.setImageDrawable(LayerDrawable(arrayOf(icon)))
+        btnTabs.contentDescription = "Tab ($count)"
+    }
+
     private fun loadUrlOrSearch(input: String) {
         if (input.isEmpty()) return
         val target = when {
@@ -439,6 +450,7 @@ class MainActivity : AppCompatActivity() {
         themedIcons.forEach { btn ->
             ImageViewCompat.setImageTintList(btn, tintList)
         }
+        updateTabButtonBadge()
     }
 
     private fun showPopupMenu(view: View) {
@@ -466,10 +478,7 @@ class MainActivity : AppCompatActivity() {
                 5 -> { translateCurrentPage(); true }
                 6 -> {
                     tab.isDesktopMode = !tab.isDesktopMode
-                    session?.settings?.userAgentMode =
-                        if (tab.isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
-                        else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-                    session?.reload()
+                    switchToTab(activeTabIndex)
                     true
                 }
                 7 -> {
