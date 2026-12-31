@@ -92,15 +92,9 @@ class MainActivity : AppCompatActivity() {
         val btnReload = findViewById<ImageButton>(R.id.btnReload)
         val btnBack = findViewById<ImageButton>(R.id.btnBack)
         val btnForward = findViewById<ImageButton>(R.id.btnForward)
-        val btnBookmark = findViewById<ImageButton>(R.id.btnBookmark)
-        val btnReader = findViewById<ImageButton>(R.id.btnReader)
-        val btnDownloads = findViewById<ImageButton>(R.id.btnDownloads)
         val btnMenu = findViewById<ImageButton>(R.id.btnMenu)
 
-        themedIcons = listOf(
-            btnHome, btnReload, btnBack, btnForward,
-            btnBookmark, btnReader, btnDownloads, btnMenu
-        )
+        themedIcons = listOf(btnHome, btnReload, btnBack, btnForward, btnMenu)
 
         setupGeckoSession()
 
@@ -121,9 +115,6 @@ class MainActivity : AppCompatActivity() {
         btnReload.setOnClickListener { session.reload() }
         btnBack.setOnClickListener { if (canGoBack) session.goBack() }
         btnForward.setOnClickListener { if (canGoForward) session.goForward() }
-        btnBookmark.setOnClickListener { saveBookmark() }
-        btnReader.setOnClickListener { openReaderMode() }
-        btnDownloads.setOnClickListener { openDownloads() }
         btnMenu.setOnClickListener { showPopupMenu(it) }
 
         applyTheme()
