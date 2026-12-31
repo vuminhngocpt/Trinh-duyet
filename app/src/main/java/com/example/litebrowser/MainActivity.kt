@@ -220,31 +220,50 @@ class MainActivity : AppCompatActivity() {
         downloadStatusBar.setOnClickListener { showDownloadsTabDialog() }
         btnExitFullscreen.setOnClickListener { setFullscreen(false) }
 
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop * 2.2f
-        geckoView.setOnTouchListener { _, event ->
-            if (isFullscreen) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastTouchY = event.y
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dy = event.y - lastTouchY
-                    if (dy < -touchSlop) {
-                        setChromeBarsVisible(false)
-                        lastTouchY = event.y
-                    } else if (dy > touchSlop) {
-                        setChromeBarsVisible(true)
-                        lastTouchY = event.y
-                    }
-                }
-            }
-            false
-        }
-
         applyTheme()
 
         tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
         switchToTab(0)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!isFullscreen && ::geckoView.isInitialized) {
+            val loc = IntArray(2)
+            geckoView.getLocationOnScreen(loc)
+            val inGecko = ev.rawY >= loc[1] && ev.rawY <= loc[1] + geckoView.height
+            if (inGecko) {
+                val slop = ViewConfiguration.get(this).scaledTouchSlop * 1.4f
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> lastTouchY = ev.rawY
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = ev.rawY - lastTouchY
+                        if (dy < -slop) {
+                            setChromeBarsVisible(false)
+                            lastTouchY = ev.rawY
+                        } else if (dy > slop) {
+                            setChromeBarsVisible(true)
+                            lastTouchY = ev.rawY
+                        }
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resetChromeBarsImmediate()
+        val current = session
+        if (current != null && geckoView.session !== current) {
+            try {
+                current.open(getRuntime(this))
+                geckoView.setSession(current)
+            } catch (_: Exception) {
+                switchToTab(activeTabIndex)
+            }
+        }
+        ViewCompat.requestApplyInsets(rootLayout)
     }
 
     private fun setChromeBarsVisible(visible: Boolean) {
@@ -1190,6 +1209,7 @@ class MainActivity : AppCompatActivity() {
 
         if (isDarkMode) {
             rootLayout.setBackgroundColor(Color.parseColor("#121212"))
+            geckoView.setBackgroundColor(Color.parseColor("#121212"))
             topBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
             bottomBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
             downloadStatusBar.setBackgroundColor(Color.parseColor("#262626"))
@@ -1200,6 +1220,7 @@ class MainActivity : AppCompatActivity() {
             etUrl.setHintTextColor(Color.parseColor("#9AA0A6"))
         } else {
             rootLayout.setBackgroundColor(Color.parseColor("#FFFFFF"))
+            geckoView.setBackgroundColor(Color.parseColor("#FFFFFF"))
             topBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
             bottomBar.setBackgroundColor(Color.parseColor("#F8F9FA"))
             downloadStatusBar.setBackgroundColor(Color.parseColor("#E8EAED"))
