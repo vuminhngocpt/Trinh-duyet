@@ -19,7 +19,7 @@ Trình duyệt web nhẹ viết bằng **Kotlin + XML**, sử dụng **Mozilla G
 - **Toolchain:** JDK 17, Gradle `9.9.4`, AGP `8.5.0`, Kotlin DSL (`settings.gradle.kts`, `app/build.gradle.kts`).
 - **ABI Splits:** `armeabi-v7a` và `arm64-v8a`, `isUniversalApk = false`, `versionCode` tách theo ABI qua `androidComponents`.
 
-## Cách mở và build APK
+## Cách Tải APK
 
 ### 1. Build trên máy (Android Studio / CLI)
 1. Kiểm tra `settings.gradle.kts` đã có `maven { url = uri("https://maven.mozilla.org/maven2/") }` trong `dependencyResolutionManagement.repositories`.
