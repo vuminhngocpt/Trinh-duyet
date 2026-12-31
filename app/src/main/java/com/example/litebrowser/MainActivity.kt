@@ -111,6 +111,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var themedIcons: List<ImageButton>
     private var session: GeckoSession? = null
+    private var pendingSurfaceRecovery = false
 
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabIndex = 0
@@ -251,18 +252,53 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onStop() {
+        super.onStop()
+        pendingSurfaceRecovery = true
+        val current = session ?: return
+        try {
+            val method = current.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
+            method.invoke(current, false)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resetChromeBarsImmediate()
+
         val current = session
-        if (current != null && geckoView.session !== current) {
+        if (current != null) {
             try {
-                current.open(getRuntime(this))
-                geckoView.setSession(current)
+                if (!current.isOpen) {
+                    current.open(getRuntime(this))
+                }
             } catch (_: Exception) {
-                switchToTab(activeTabIndex)
+            }
+
+            try {
+                val method = current.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
+                method.invoke(current, true)
+            } catch (_: Exception) {
+            }
+
+            if (pendingSurfaceRecovery || geckoView.session !== current) {
+                pendingSurfaceRecovery = false
+                geckoView.post {
+                    try {
+                        geckoView.releaseSession()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        geckoView.setSession(current)
+                        geckoView.invalidate()
+                    } catch (_: Exception) {
+                        switchToTab(activeTabIndex)
+                    }
+                }
             }
         }
+
         ViewCompat.requestApplyInsets(rootLayout)
     }
 
@@ -476,6 +512,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeCurrentSession() {
+        try {
+            geckoView.releaseSession()
+        } catch (_: Exception) {
+        }
         session?.let {
             try {
                 it.close()
