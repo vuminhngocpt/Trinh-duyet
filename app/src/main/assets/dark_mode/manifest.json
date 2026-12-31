@@ -2,7 +2,11 @@
   "manifest_version": 2,
   "name": "Lite Dark Mode",
   "version": "1.0",
-  "permissions": ["<all_urls>", "nativeMessaging"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "lite-dark-mode@example.com"
+    }
+  },
   "background": {
     "scripts": ["background.js"]
   },
@@ -10,7 +14,8 @@
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true
     }
   ]
 }
