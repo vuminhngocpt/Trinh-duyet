@@ -1,6 +1,7 @@
 package com.example.litebrowser
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -19,13 +20,16 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -137,6 +141,10 @@ class MainActivity : AppCompatActivity() {
     private var isDarkMode = true
     private var isFullscreen = false
 
+    private var isBarsAutoHidden = false
+    private var lastTouchY = 0f
+    private var lastBarToggleTime = 0L
+
     companion object {
         private const val HOME_URL = "https://www.google.com"
         private const val PREFS_NAME = "LiteBrowserPrefs"
@@ -159,6 +167,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -211,10 +220,92 @@ class MainActivity : AppCompatActivity() {
         downloadStatusBar.setOnClickListener { showDownloadsTabDialog() }
         btnExitFullscreen.setOnClickListener { setFullscreen(false) }
 
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop * 2.2f
+        geckoView.setOnTouchListener { _, event ->
+            if (isFullscreen) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastTouchY = event.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.y - lastTouchY
+                    if (dy < -touchSlop) {
+                        setChromeBarsVisible(false)
+                        lastTouchY = event.y
+                    } else if (dy > touchSlop) {
+                        setChromeBarsVisible(true)
+                        lastTouchY = event.y
+                    }
+                }
+            }
+            false
+        }
+
         applyTheme()
 
         tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
         switchToTab(0)
+    }
+
+    private fun setChromeBarsVisible(visible: Boolean) {
+        if (isFullscreen) return
+        val shouldHide = !visible
+        if (isBarsAutoHidden == shouldHide) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBarToggleTime < 180L) return
+        lastBarToggleTime = now
+        isBarsAutoHidden = shouldHide
+
+        val topTargetY = if (visible) 0f else -topBar.height.toFloat().coerceAtLeast(160f)
+        val bottomTargetY = if (visible) 0f else bottomBar.height.toFloat().coerceAtLeast(150f)
+
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
+
+        if (visible) {
+            topBar.visibility = View.VISIBLE
+            bottomBar.visibility = View.VISIBLE
+        }
+
+        topBar.animate()
+            .translationY(topTargetY)
+            .setDuration(160L)
+            .withEndAction {
+                if (!visible && isBarsAutoHidden && !isFullscreen) {
+                    topBar.visibility = View.GONE
+                }
+            }
+            .start()
+
+        bottomBar.animate()
+            .translationY(bottomTargetY)
+            .setDuration(160L)
+            .withEndAction {
+                if (!visible && isBarsAutoHidden && !isFullscreen) {
+                    bottomBar.visibility = View.GONE
+                }
+            }
+            .start()
+
+        if (visible) {
+            updateDownloadBarUi()
+        } else {
+            downloadStatusBar.visibility = View.GONE
+        }
+    }
+
+    private fun resetChromeBarsImmediate() {
+        isBarsAutoHidden = false
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
+        topBar.translationY = 0f
+        bottomBar.translationY = 0f
+        if (!isFullscreen) {
+            topBar.visibility = View.VISIBLE
+            bottomBar.visibility = View.VISIBLE
+            updateDownloadBarUi()
+        }
     }
 
     private fun setupWindowInsets() {
@@ -233,7 +324,7 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         ViewCompat.setOnApplyWindowInsetsListener(btnExitFullscreen) { btn, insets ->
             val cutoutTop = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top
-            val lp = btn.layoutParams as? android.widget.FrameLayout.LayoutParams
+            val lp = btn.layoutParams as? FrameLayout.LayoutParams
             if (lp != null) {
                 lp.topMargin = cutoutTop + (12 * dp).toInt()
                 btn.layoutParams = lp
@@ -246,6 +337,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun setFullscreen(enabled: Boolean) {
         isFullscreen = enabled
+
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
+        topBar.translationY = 0f
+        bottomBar.translationY = 0f
+        isBarsAutoHidden = false
 
         topBar.visibility = if (enabled) View.GONE else View.VISIBLE
         bottomBar.visibility = if (enabled) View.GONE else View.VISIBLE
@@ -306,6 +403,7 @@ class MainActivity : AppCompatActivity() {
         activeTabIndex = index
         val tab = currentTab()
 
+        resetChromeBarsImmediate()
         etUrl.setText(tab.url)
         canGoBack = false
         canGoForward = false
@@ -849,7 +947,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDownloadBarUi() {
-        if (isFullscreen) {
+        if (isFullscreen || isBarsAutoHidden) {
             downloadStatusBar.visibility = View.GONE
             return
         }
@@ -1180,6 +1278,8 @@ class MainActivity : AppCompatActivity() {
     override fun onBackPressed() {
         if (isFullscreen) {
             setFullscreen(false)
+        } else if (isBarsAutoHidden) {
+            setChromeBarsVisible(true)
         } else if (canGoBack) {
             session?.goBack()
         } else {
