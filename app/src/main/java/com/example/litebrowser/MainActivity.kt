@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
@@ -37,6 +38,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -161,6 +163,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true)
 
@@ -183,6 +187,8 @@ class MainActivity : AppCompatActivity() {
         val btnMenu = findViewById<ImageButton>(R.id.btnMenu)
 
         themedIcons = listOf(btnTabs, btnReload, btnBack, btnForward, btnMenu)
+
+        setupWindowInsets()
 
         etUrl.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -211,6 +217,33 @@ class MainActivity : AppCompatActivity() {
         switchToTab(0)
     }
 
+    private fun setupWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            if (isFullscreen) {
+                view.setPadding(0, 0, 0, 0)
+            } else {
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            }
+            insets
+        }
+
+        val dp = resources.displayMetrics.density
+        ViewCompat.setOnApplyWindowInsetsListener(btnExitFullscreen) { btn, insets ->
+            val cutoutTop = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top
+            val lp = btn.layoutParams as? android.widget.FrameLayout.LayoutParams
+            if (lp != null) {
+                lp.topMargin = cutoutTop + (12 * dp).toInt()
+                btn.layoutParams = lp
+            }
+            insets
+        }
+
+        ViewCompat.requestApplyInsets(rootLayout)
+    }
+
     private fun setFullscreen(enabled: Boolean) {
         isFullscreen = enabled
 
@@ -220,8 +253,19 @@ class MainActivity : AppCompatActivity() {
 
         if (enabled) {
             downloadStatusBar.visibility = View.GONE
+            rootLayout.setPadding(0, 0, 0, 0)
         } else {
             updateDownloadBarUi()
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (enabled) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
         }
 
         val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -230,16 +274,28 @@ class MainActivity : AppCompatActivity() {
 
         if (enabled) {
             controller.hide(WindowInsetsCompat.Type.systemBars())
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                )
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
+
+        ViewCompat.requestApplyInsets(rootLayout)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && isFullscreen) {
-            WindowCompat.getInsetsController(window, window.decorView)
-                .hide(WindowInsetsCompat.Type.systemBars())
+            setFullscreen(true)
         }
     }
 
