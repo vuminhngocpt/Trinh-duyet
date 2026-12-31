@@ -47,12 +47,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.ImageViewCompat
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import java.io.File
 import java.io.FileOutputStream
@@ -112,6 +114,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var themedIcons: List<ImageButton>
     private var session: GeckoSession? = null
     private var pendingSurfaceRecovery = false
+    private var darkExtensionPort: WebExtension.Port? = null
 
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabIndex = 0
@@ -167,10 +170,16 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_LAST_URL = "last_url"
+        private const val DARK_EXT_LOCATION = "resource://android/assets/dark_mode/"
+        private const val DARK_EXT_ID = "lite-dark-mode@example.com"
+        private const val DARK_EXT_PORT = "lite_dark_mode"
         private const val REQUEST_STORAGE_PERMISSION = 1001
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
+
+        @Volatile
+        private var darkExtensionInstalled = false
 
         private fun toColorScheme(dark: Boolean): Int {
             return if (dark) {
@@ -209,6 +218,44 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
+
+        private fun ensureDarkModeExtension(
+            runtime: GeckoRuntime,
+            initialEnabled: Boolean,
+            onPortReady: (WebExtension.Port) -> Unit
+        ) {
+            val messageDelegate = object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    onPortReady(port)
+                    try {
+                        port.postMessage(JSONObject().put("enabled", initialEnabled))
+                    } catch (_: Exception) {
+                    }
+                    port.setDelegate(object : WebExtension.PortDelegate {
+                        override fun onDisconnect(port: WebExtension.Port) {
+                        }
+                    })
+                }
+            }
+
+            if (darkExtensionInstalled) {
+                runtime.webExtensionController
+                    .setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+                return
+            }
+
+            runtime.webExtensionController
+                .ensureBuiltIn(DARK_EXT_LOCATION, DARK_EXT_ID)
+                .accept(
+                    { ext ->
+                        if (ext != null) {
+                            darkExtensionInstalled = true
+                            ext.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+                        }
+                    },
+                    { }
+                )
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -220,7 +267,12 @@ class MainActivity : AppCompatActivity() {
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true)
-        getRuntime(this, isDarkMode)
+        val runtime = getRuntime(this, isDarkMode)
+
+        ensureDarkModeExtension(runtime, isDarkMode) { port ->
+            darkExtensionPort = port
+            pushDarkModeToExtension()
+        }
 
         rootLayout = findViewById(R.id.rootLayout)
         topBar = findViewById(R.id.topBar)
@@ -275,6 +327,14 @@ class MainActivity : AppCompatActivity() {
         switchToTab(0)
     }
 
+    private fun pushDarkModeToExtension() {
+        val port = darkExtensionPort ?: return
+        try {
+            port.postMessage(JSONObject().put("enabled", isDarkMode))
+        } catch (_: Exception) {
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!isFullscreen && ::geckoView.isInitialized) {
             val loc = IntArray(2)
@@ -326,7 +386,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resetChromeBarsImmediate()
-        getRuntime(this, isDarkMode)
+        val runtime = getRuntime(this, isDarkMode)
+        ensureDarkModeExtension(runtime, isDarkMode) { port ->
+            darkExtensionPort = port
+            pushDarkModeToExtension()
+        }
+        pushDarkModeToExtension()
 
         val current = session
         val savedUrl = prefs.getString(KEY_LAST_URL, currentTab().url)
@@ -336,7 +401,7 @@ class MainActivity : AppCompatActivity() {
         if (current != null) {
             try {
                 if (!current.isOpen) {
-                    current.open(getRuntime(this, isDarkMode))
+                    current.open(runtime)
                 }
                 if (geckoView.session !== current) {
                     geckoView.setSession(current)
@@ -1341,6 +1406,7 @@ class MainActivity : AppCompatActivity() {
             ImageViewCompat.setImageTintList(btn, tintList)
         }
         updateTabButtonBadge()
+        pushDarkModeToExtension()
     }
 
     private fun showPopupMenu(view: View) {
