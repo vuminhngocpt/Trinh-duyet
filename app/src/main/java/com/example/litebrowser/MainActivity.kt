@@ -1,16 +1,12 @@
 package com.example.litebrowser
 
-import android.Manifest
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -32,8 +28,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.widget.ImageViewCompat
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -42,11 +38,23 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebRequestError
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.UnsupportedEncodingException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
+
+    private enum class DownloadState {
+        RUNNING, PAUSED, COMPLETED, CANCELLED, FAILED
+    }
 
     private data class BrowserTab(
         val id: Long,
@@ -55,9 +63,18 @@ class MainActivity : AppCompatActivity() {
         var isDesktopMode: Boolean = false
     )
 
-    private data class PendingDownload(
+    private data class DownloadItem(
+        val id: Long,
         val url: String,
-        val mimeType: String?
+        val fileName: String,
+        val mimeType: String,
+        val file: File,
+        @Volatile var downloadedBytes: Long = 0L,
+        @Volatile var totalBytes: Long = -1L,
+        @Volatile var speedKBs: Double = 0.0,
+        @Volatile var state: DownloadState = DownloadState.RUNNING,
+        val pauseFlag: AtomicBoolean = AtomicBoolean(false),
+        val cancelFlag: AtomicBoolean = AtomicBoolean(false)
     )
 
     private lateinit var rootLayout: LinearLayout
@@ -80,18 +97,18 @@ class MainActivity : AppCompatActivity() {
     private var activeTabIndex = 0
     private var nextTabId = 1L
 
-    private var pendingDownloadRequest: PendingDownload? = null
+    private val downloadExecutor = Executors.newCachedThreadPool()
+    private val downloads = LinkedHashMap<Long, DownloadItem>()
+    private val activeWorkers = ConcurrentHashMap<Long, Boolean>()
+    private var nextDownloadId = 1L
 
-    private val activeDownloadIds = LinkedHashSet<Long>()
-    private val lastBytesMap = HashMap<Long, Long>()
-    private val lastTimeMap = HashMap<Long, Long>()
     private val uiHandler = Handler(Looper.getMainLooper())
     private var isPollingDownloads = false
 
     private val downloadPollRunnable = object : Runnable {
         override fun run() {
-            updateActiveDownloadsUi()
-            if (activeDownloadIds.isNotEmpty()) {
+            updateDownloadBarUi()
+            if (hasActiveDownloads()) {
                 uiHandler.postDelayed(this, 600L)
             } else {
                 isPollingDownloads = false
@@ -108,7 +125,6 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_DARK_MODE = "dark_mode"
-        private const val REQUEST_STORAGE_PERMISSION = 1001
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -169,7 +185,7 @@ class MainActivity : AppCompatActivity() {
         btnBack.setOnClickListener { if (canGoBack) session?.goBack() }
         btnForward.setOnClickListener { if (canGoForward) session?.goForward() }
         btnMenu.setOnClickListener { showPopupMenu(it) }
-        downloadStatusBar.setOnClickListener { openDownloads() }
+        downloadStatusBar.setOnClickListener { showDownloadsTabDialog() }
 
         applyTheme()
 
@@ -229,15 +245,9 @@ class MainActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("Tabs (${tabs.size})")
-            .setItems(labels) { _, which ->
-                switchToTab(which)
-            }
-            .setPositiveButton("Tab mới") { _, _ ->
-                createNewTab(HOME_URL)
-            }
-            .setNeutralButton("Xóa tab này") { _, _ ->
-                closeTab(activeTabIndex)
-            }
+            .setItems(labels) { _, which -> switchToTab(which) }
+            .setPositiveButton("Tab mới") { _, _ -> createNewTab(HOME_URL) }
+            .setNeutralButton("Xóa tab này") { _, _ -> closeTab(activeTabIndex) }
             .setNegativeButton("Đóng", null)
             .show()
     }
@@ -253,50 +263,224 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun enqueueDownload(url: String, mimeType: String? = null) {
-        if (url.isBlank()) return
-
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingDownloadRequest = PendingDownload(url, mimeType)
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                REQUEST_STORAGE_PERMISSION
-            )
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            Toast.makeText(this, "Liên kết không hỗ trợ tải trực tiếp.", Toast.LENGTH_SHORT).show()
             return
         }
 
+        val baseDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+        if (!baseDir.exists()) baseDir.mkdirs()
+
         val cleanUrl = url.substringBefore("?").substringBefore("#")
         val ext = MimeTypeMap.getFileExtensionFromUrl(cleanUrl)?.lowercase()
-        val guessedMime = mimeType ?: ext?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val guessedMime = mimeType?.substringBefore(";")?.trim()
+            ?: ext?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+            ?: "application/octet-stream"
         val fileName = URLUtil.guessFileName(url, null, guessedMime)
+        val outFile = File(baseDir, fileName)
 
-        try {
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle(fileName)
-                setDescription(url)
-                guessedMime?.let { setMimeType(it) }
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                setAllowedOverMetered(true)
-                setAllowedOverRoaming(true)
-            }
-            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val downloadId = dm.enqueue(request)
-            activeDownloadIds.add(downloadId)
-            lastBytesMap[downloadId] = 0L
-            lastTimeMap[downloadId] = SystemClock.elapsedRealtime()
-            startDownloadPolling()
-            Toast.makeText(this, "Đang tải: $fileName", Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) {
+        val item = DownloadItem(
+            id = nextDownloadId++,
+            url = url,
+            fileName = fileName,
+            mimeType = guessedMime,
+            file = outFile,
+            downloadedBytes = if (outFile.exists()) outFile.length() else 0L
+        )
+
+        synchronized(downloads) {
+            downloads[item.id] = item
+        }
+
+        startDownloadWorker(item)
+        startDownloadPolling()
+        Toast.makeText(this, "Đang tải: $fileName", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun startDownloadWorker(item: DownloadItem) {
+        if (activeWorkers.putIfAbsent(item.id, true) != null) return
+        item.pauseFlag.set(false)
+        item.cancelFlag.set(false)
+        item.state = DownloadState.RUNNING
+
+        downloadExecutor.execute {
+            var conn: HttpURLConnection? = null
+            var input: InputStream? = null
+            var output: FileOutputStream? = null
             try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                var existingBytes = if (item.file.exists()) item.file.length() else 0L
+                val urlObj = URL(item.url)
+                conn = (urlObj.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    instanceFollowRedirects = true
+                    if (existingBytes > 0L) {
+                        setRequestProperty("Range", "bytes=$existingBytes-")
+                    }
+                }
+                conn.connect()
+
+                val code = conn.responseCode
+                val appendMode = (code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L)
+                if (!appendMode) {
+                    existingBytes = 0L
+                }
+
+                val contentLength = conn.contentLengthLong
+                item.totalBytes = if (contentLength > 0L) existingBytes + contentLength else -1L
+                item.downloadedBytes = existingBytes
+
+                input = conn.inputStream
+                output = FileOutputStream(item.file, appendMode)
+
+                val buffer = ByteArray(16 * 1024)
+                var lastTick = SystemClock.elapsedRealtime()
+                var lastBytes = item.downloadedBytes
+
+                while (true) {
+                    if (item.cancelFlag.get()) {
+                        item.state = DownloadState.CANCELLED
+                        break
+                    }
+                    if (item.pauseFlag.get()) {
+                        item.state = DownloadState.PAUSED
+                        break
+                    }
+
+                    val read = input.read(buffer)
+                    if (read == -1) {
+                        item.state = DownloadState.COMPLETED
+                        break
+                    }
+
+                    output.write(buffer, 0, read)
+                    item.downloadedBytes += read
+
+                    val now = SystemClock.elapsedRealtime()
+                    val dt = now - lastTick
+                    if (dt >= 500L) {
+                        item.speedKBs = ((item.downloadedBytes - lastBytes) * 1000.0) / (dt * 1024.0)
+                        lastBytes = item.downloadedBytes
+                        lastTick = now
+                    }
+                }
+                output.flush()
             } catch (_: Exception) {
-                Toast.makeText(this, "Không thể tải tệp này.", Toast.LENGTH_SHORT).show()
+                if (!item.cancelFlag.get() && !item.pauseFlag.get()) {
+                    item.state = DownloadState.FAILED
+                }
+            } finally {
+                item.speedKBs = 0.0
+                try { output?.close() } catch (_: Exception) {}
+                try { input?.close() } catch (_: Exception) {}
+                conn?.disconnect()
+                activeWorkers.remove(item.id)
+                if (item.state == DownloadState.CANCELLED && item.file.exists()) {
+                    item.file.delete()
+                }
+                uiHandler.post { updateDownloadBarUi() }
             }
         }
+    }
+
+    private fun pauseDownload(item: DownloadItem) {
+        item.pauseFlag.set(true)
+        item.state = DownloadState.PAUSED
+        updateDownloadBarUi()
+    }
+
+    private fun resumeDownload(item: DownloadItem) {
+        if (item.state == DownloadState.PAUSED || item.state == DownloadState.FAILED) {
+            startDownloadWorker(item)
+            startDownloadPolling()
+        }
+    }
+
+    private fun cancelDownload(item: DownloadItem) {
+        item.cancelFlag.set(true)
+        item.pauseFlag.set(false)
+        item.state = DownloadState.CANCELLED
+        if (item.file.exists()) item.file.delete()
+        updateDownloadBarUi()
+    }
+
+    private fun openDownloadedFile(item: DownloadItem) {
+        if (!item.file.exists() || item.state != DownloadState.COMPLETED) {
+            Toast.makeText(this, "Tệp chưa tải xong hoặc không tồn tại.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${applicationContext.packageName}.fileprovider",
+                item.file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, item.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Không có ứng dụng phù hợp để mở tệp này.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showDownloadsTabDialog() {
+        val list = synchronized(downloads) { downloads.values.toList().reversed() }
+        if (list.isEmpty()) {
+            Toast.makeText(this, "Chưa có tệp nào trong tab Tải về.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val labels = list.map { item ->
+            val stateLabel = when (item.state) {
+                DownloadState.RUNNING -> String.format(Locale.US, "Đang tải (%.1f KB/s)", item.speedKBs)
+                DownloadState.PAUSED -> "Tạm dừng"
+                DownloadState.COMPLETED -> "Hoàn tất"
+                DownloadState.CANCELLED -> "Đã hủy"
+                DownloadState.FAILED -> "Lỗi"
+            }
+            val remainText = if (item.totalBytes > 0L) {
+                formatSize((item.totalBytes - item.downloadedBytes).coerceAtLeast(0L))
+            } else {
+                "--"
+            }
+            "${item.fileName}\n$stateLabel • Đã tải: ${formatSize(item.downloadedBytes)} • Còn lại: $remainText"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Tải về (${list.size})")
+            .setItems(labels) { _, which -> showDownloadItemActions(list[which]) }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun showDownloadItemActions(item: DownloadItem) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle(item.fileName)
+            .setMessage("Trạng thái: ${item.state}\nĐã tải: ${formatSize(item.downloadedBytes)}")
+
+        when (item.state) {
+            DownloadState.COMPLETED -> {
+                builder.setPositiveButton("Mở tệp") { _, _ -> openDownloadedFile(item) }
+            }
+            DownloadState.RUNNING -> {
+                builder.setPositiveButton("Tạm dừng") { _, _ -> pauseDownload(item) }
+            }
+            DownloadState.PAUSED, DownloadState.FAILED -> {
+                builder.setPositiveButton("Tiếp tục") { _, _ -> resumeDownload(item) }
+            }
+            DownloadState.CANCELLED -> Unit
+        }
+
+        if (item.state == DownloadState.RUNNING || item.state == DownloadState.PAUSED) {
+            builder.setNeutralButton("Hủy tải") { _, _ -> cancelDownload(item) }
+        }
+        builder.setNegativeButton("Đóng", null).show()
+    }
+
+    private fun hasActiveDownloads(): Boolean = synchronized(downloads) {
+        downloads.values.any { it.state == DownloadState.RUNNING }
     }
 
     private fun startDownloadPolling() {
@@ -322,97 +506,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateActiveDownloadsUi() {
-        if (activeDownloadIds.isEmpty()) {
+    private fun updateDownloadBarUi() {
+        val current = synchronized(downloads) {
+            downloads.values.lastOrNull {
+                it.state == DownloadState.RUNNING || it.state == DownloadState.PAUSED
+            }
+        }
+        if (current == null) {
             downloadStatusBar.visibility = View.GONE
             return
         }
 
-        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val query = DownloadManager.Query().setFilterById(*activeDownloadIds.toLongArray())
-        val now = SystemClock.elapsedRealtime()
-
-        val finishedIds = mutableListOf<Long>()
-        var shownAny = false
-
-        dm.query(query)?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
-            val titleIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TITLE)
-            val bytesIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-            val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-            val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
-
-            while (cursor.moveToNext()) {
-                val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
-                val title = if (titleIdx >= 0) cursor.getString(titleIdx) ?: "Tệp tải về" else "Tệp tải về"
-                val downloaded = if (bytesIdx >= 0) cursor.getLong(bytesIdx) else 0L
-                val total = if (totalIdx >= 0) cursor.getLong(totalIdx) else -1L
-                val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else DownloadManager.STATUS_RUNNING
-
-                val prevBytes = lastBytesMap[id] ?: downloaded
-                val prevTime = lastTimeMap[id] ?: now
-                val dtMs = (now - prevTime).coerceAtLeast(1L)
-                val speedKBs = if (dtMs >= 200L) {
-                    ((downloaded - prevBytes).coerceAtLeast(0L) * 1000.0) / (dtMs * 1024.0)
-                } else {
-                    0.0
-                }
-                lastBytesMap[id] = downloaded
-                lastTimeMap[id] = now
-
-                if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) {
-                    finishedIds.add(id)
-                    continue
-                }
-
-                if (!shownAny) {
-                    shownAny = true
-                    downloadStatusBar.visibility = View.VISIBLE
-                    val queueNote = if (activeDownloadIds.size > 1) " (+${activeDownloadIds.size - 1})" else ""
-                    tvDownloadTitle.text = "$title$queueNote"
-
-                    val speedText = String.format(Locale.US, "%.1f KB/s", speedKBs)
-                    val downloadedText = formatSize(downloaded)
-
-                    if (total > 0L) {
-                        val remaining = (total - downloaded).coerceAtLeast(0L)
-                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                        pbDownload.isIndeterminate = false
-                        pbDownload.progress = pct
-                        tvDownloadMeta.text = "$speedText • Đã tải: $downloadedText • Còn lại: ${formatSize(remaining)} ($pct%)"
-                    } else {
-                        pbDownload.isIndeterminate = true
-                        tvDownloadMeta.text = "$speedText • Đã tải: $downloadedText • Còn lại: --"
-                    }
-                }
-            }
+        downloadStatusBar.visibility = View.VISIBLE
+        tvDownloadTitle.text = current.fileName
+        val speedText = if (current.state == DownloadState.RUNNING) {
+            String.format(Locale.US, "%.1f KB/s", current.speedKBs)
+        } else {
+            "Tạm dừng"
         }
+        val downloadedText = formatSize(current.downloadedBytes)
 
-        finishedIds.forEach { id ->
-            activeDownloadIds.remove(id)
-            lastBytesMap.remove(id)
-            lastTimeMap.remove(id)
-        }
-
-        if (!shownAny && activeDownloadIds.isEmpty()) {
-            downloadStatusBar.visibility = View.GONE
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_STORAGE_PERMISSION) {
-            val pending = pendingDownloadRequest
-            pendingDownloadRequest = null
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED && pending != null) {
-                enqueueDownload(pending.url, pending.mimeType)
-            } else {
-                Toast.makeText(this, "Cần quyền lưu trữ để tải tệp trên Android này.", Toast.LENGTH_SHORT).show()
-            }
+        if (current.totalBytes > 0L) {
+            val remaining = (current.totalBytes - current.downloadedBytes).coerceAtLeast(0L)
+            val pct = ((current.downloadedBytes * 100L) / current.totalBytes).toInt().coerceIn(0, 100)
+            pbDownload.isIndeterminate = false
+            pbDownload.progress = pct
+            tvDownloadMeta.text = "$speedText • Đã tải: $downloadedText • Còn lại: ${formatSize(remaining)} ($pct%)"
+        } else {
+            pbDownload.isIndeterminate = current.state == DownloadState.RUNNING
+            tvDownloadMeta.text = "$speedText • Đã tải: $downloadedText • Còn lại: --"
         }
     }
 
@@ -615,11 +737,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDownloads() {
-        try {
-            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
-        } catch (_: Exception) {
-            Toast.makeText(this, "ROM không có trình quản lý tải xuống mặc định.", Toast.LENGTH_SHORT).show()
-        }
+        showDownloadsTabDialog()
     }
 
     private fun applyTheme() {
@@ -661,13 +779,13 @@ class MainActivity : AppCompatActivity() {
             add(0, 1, 0, "Tab mới")
             add(0, 2, 1, "Đóng tab hiện tại")
             add(0, 3, 2, "Tải tệp hiện tại")
-            add(0, 4, 3, "Lưu dấu trang")
-            add(0, 5, 4, "Xem dấu trang")
-            add(0, 6, 5, "Dịch trang web")
-            add(0, 7, 6, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
-            add(0, 8, 7, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
-            add(0, 9, 8, "Chế độ đọc sách")
-            add(0, 10, 9, "Tệp đã tải về")
+            add(0, 4, 3, "Tab tải về (${downloads.size})")
+            add(0, 5, 4, "Lưu dấu trang")
+            add(0, 6, 5, "Xem dấu trang")
+            add(0, 7, 6, "Dịch trang web")
+            add(0, 8, 7, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
+            add(0, 9, 8, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
+            add(0, 10, 9, "Chế độ đọc sách")
             add(0, 11, 10, "Tải lại trang chủ")
         }
 
@@ -676,22 +794,22 @@ class MainActivity : AppCompatActivity() {
                 1 -> { createNewTab(HOME_URL); true }
                 2 -> { closeTab(activeTabIndex); true }
                 3 -> { enqueueDownload(tab.url); true }
-                4 -> { saveBookmark(); true }
-                5 -> { showBookmarksDialog(); true }
-                6 -> { translateCurrentPage(); true }
-                7 -> {
+                4 -> { showDownloadsTabDialog(); true }
+                5 -> { saveBookmark(); true }
+                6 -> { showBookmarksDialog(); true }
+                7 -> { translateCurrentPage(); true }
+                8 -> {
                     tab.isDesktopMode = !tab.isDesktopMode
                     switchToTab(activeTabIndex)
                     true
                 }
-                8 -> {
+                9 -> {
                     isDarkMode = !isDarkMode
                     prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode).apply()
                     applyTheme()
                     true
                 }
-                9 -> { openReaderMode(); true }
-                10 -> { openDownloads(); true }
+                10 -> { openReaderMode(); true }
                 11 -> {
                     tab.url = HOME_URL
                     session?.loadUri(HOME_URL)
@@ -721,6 +839,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopDownloadPolling()
+        downloads.values.forEach { it.pauseFlag.set(true) }
+        downloadExecutor.shutdownNow()
         closeCurrentSession()
         super.onDestroy()
     }
