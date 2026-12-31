@@ -5,11 +5,11 @@
   const CSS = `
     html[${ATTR}="1"] {
       color-scheme: dark !important;
-      background: #121212 !important;
+      background-color: #121212 !important;
     }
 
     html[${ATTR}="1"] body {
-      background: #121212 !important;
+      background-color: #121212 !important;
       color: #e8eaed !important;
     }
 
@@ -22,10 +22,16 @@
       [class*="quote"], [class*="callout"], [class*="note"],
       [class*="info"], [class*="summary"], [class*="sapo"]
     ) {
-      background: #1b1d20 !important;
+      background-color: #1b1d20 !important;
       background-image: none !important;
       color: #e8eaed !important;
       border-color: #30343a !important;
+    }
+
+    /* Đảm bảo inline background sáng trên div/section cũng bị ép tối */
+    html[${ATTR}="1"] :is(div, section, article, aside, td, th)[style*="background"] {
+      background-color: #1b1d20 !important;
+      background-image: none !important;
     }
 
     html[${ATTR}="1"] :is(
@@ -41,7 +47,7 @@
     }
 
     html[${ATTR}="1"] :is(input, textarea, select, button) {
-      background: #1f2226 !important;
+      background-color: #1f2226 !important;
       color: #e8eaed !important;
       border-color: #3c4043 !important;
     }
