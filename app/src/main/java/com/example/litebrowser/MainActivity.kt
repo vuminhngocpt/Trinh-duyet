@@ -1,18 +1,24 @@
 package com.example.litebrowser
 
+import android.Manifest
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -23,6 +29,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
 import org.mozilla.geckoview.AllowOrDeny
@@ -44,6 +51,11 @@ class MainActivity : AppCompatActivity() {
         var isDesktopMode: Boolean = false
     )
 
+    private data class PendingDownload(
+        val url: String,
+        val mimeType: String?
+    )
+
     private lateinit var rootLayout: LinearLayout
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
@@ -60,6 +72,8 @@ class MainActivity : AppCompatActivity() {
     private var activeTabIndex = 0
     private var nextTabId = 1L
 
+    private var pendingDownloadRequest: PendingDownload? = null
+
     private var canGoBack = false
     private var canGoForward = false
     private var isDarkMode = true
@@ -69,6 +83,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_DARK_MODE = "dark_mode"
+        private const val REQUEST_STORAGE_PERMISSION = 1001
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -207,6 +222,66 @@ class MainActivity : AppCompatActivity() {
         session = null
     }
 
+    private fun enqueueDownload(url: String, mimeType: String? = null) {
+        if (url.isBlank()) return
+
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDownloadRequest = PendingDownload(url, mimeType)
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                REQUEST_STORAGE_PERMISSION
+            )
+            return
+        }
+
+        val cleanUrl = url.substringBefore("?").substringBefore("#")
+        val ext = MimeTypeMap.getFileExtensionFromUrl(cleanUrl)?.lowercase()
+        val guessedMime = mimeType ?: ext?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val fileName = URLUtil.guessFileName(url, null, guessedMime)
+
+        try {
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setDescription(url)
+                guessedMime?.let { setMimeType(it) }
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Đang tải: $fileName", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Không thể tải tệp này.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_STORAGE_PERMISSION) {
+            val pending = pendingDownloadRequest
+            pendingDownloadRequest = null
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED && pending != null) {
+                enqueueDownload(pending.url, pending.mimeType)
+            } else {
+                Toast.makeText(this, "Cần quyền lưu trữ để tải tệp trên Android này.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun createGeckoSession(desktopMode: Boolean): GeckoSession {
         val settings = GeckoSessionSettings.Builder()
             .userAgentMode(
@@ -298,21 +373,7 @@ class MainActivity : AppCompatActivity() {
                     session: GeckoSession,
                     response: org.mozilla.geckoview.WebResponse
                 ) {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(response.uri))
-                        startActivity(intent)
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Đang mở tệp tải về...",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } catch (_: Exception) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Không hỗ trợ tải trực tiếp tệp này.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    enqueueDownload(response.uri, response.headers["Content-Type"])
                 }
             }
         }
@@ -459,37 +520,39 @@ class MainActivity : AppCompatActivity() {
         popup.menu.apply {
             add(0, 1, 0, "Tab mới")
             add(0, 2, 1, "Đóng tab hiện tại")
-            add(0, 3, 2, "Lưu dấu trang")
-            add(0, 4, 3, "Xem dấu trang")
-            add(0, 5, 4, "Dịch trang web")
-            add(0, 6, 5, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
-            add(0, 7, 6, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
-            add(0, 8, 7, "Chế độ đọc sách")
-            add(0, 9, 8, "Tệp đã tải về")
-            add(0, 10, 9, "Tải lại trang chủ")
+            add(0, 3, 2, "Tải tệp hiện tại")
+            add(0, 4, 3, "Lưu dấu trang")
+            add(0, 5, 4, "Xem dấu trang")
+            add(0, 6, 5, "Dịch trang web")
+            add(0, 7, 6, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
+            add(0, 8, 7, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
+            add(0, 9, 8, "Chế độ đọc sách")
+            add(0, 10, 9, "Tệp đã tải về")
+            add(0, 11, 10, "Tải lại trang chủ")
         }
 
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> { createNewTab(HOME_URL); true }
                 2 -> { closeTab(activeTabIndex); true }
-                3 -> { saveBookmark(); true }
-                4 -> { showBookmarksDialog(); true }
-                5 -> { translateCurrentPage(); true }
-                6 -> {
+                3 -> { enqueueDownload(tab.url); true }
+                4 -> { saveBookmark(); true }
+                5 -> { showBookmarksDialog(); true }
+                6 -> { translateCurrentPage(); true }
+                7 -> {
                     tab.isDesktopMode = !tab.isDesktopMode
                     switchToTab(activeTabIndex)
                     true
                 }
-                7 -> {
+                8 -> {
                     isDarkMode = !isDarkMode
                     prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode).apply()
                     applyTheme()
                     true
                 }
-                8 -> { openReaderMode(); true }
-                9 -> { openDownloads(); true }
-                10 -> {
+                9 -> { openReaderMode(); true }
+                10 -> { openDownloads(); true }
+                11 -> {
                     tab.url = HOME_URL
                     session?.loadUri(HOME_URL)
                     true
