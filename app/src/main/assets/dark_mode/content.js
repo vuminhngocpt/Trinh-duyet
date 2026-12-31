@@ -5,27 +5,33 @@
   const CSS = `
     html[${ATTR}="1"] {
       color-scheme: dark !important;
-      background-color: #121212 !important;
+      background: #121212 !important;
     }
 
     html[${ATTR}="1"] body {
-      background-color: #121212 !important;
+      background: #121212 !important;
       color: #e8eaed !important;
     }
 
     html[${ATTR}="1"] :is(
       main, article, section, aside, header, footer, nav,
-      table, thead, tbody, tr, td, th, dialog,
+      table, thead, tbody, tr, td, th, dialog, blockquote,
       [role="dialog"], [class*="modal"], [class*="popup"],
       [class*="drawer"], [class*="menu"], [class*="dropdown"],
-      [class*="card"], [class*="sheet"]
+      [class*="card"], [class*="sheet"], [class*="box"],
+      [class*="quote"], [class*="callout"], [class*="note"],
+      [class*="info"], [class*="summary"], [class*="sapo"]
     ) {
-      background-color: #181a1d !important;
+      background: #1b1d20 !important;
+      background-image: none !important;
       color: #e8eaed !important;
       border-color: #30343a !important;
     }
 
-    html[${ATTR}="1"] :is(h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend) {
+    html[${ATTR}="1"] :is(
+      h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend,
+      blockquote, blockquote *
+    ) {
       color: #e8eaed !important;
     }
 
@@ -35,7 +41,7 @@
     }
 
     html[${ATTR}="1"] :is(input, textarea, select, button) {
-      background-color: #1f2226 !important;
+      background: #1f2226 !important;
       color: #e8eaed !important;
       border-color: #3c4043 !important;
     }
