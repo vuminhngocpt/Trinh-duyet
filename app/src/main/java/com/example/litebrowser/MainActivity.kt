@@ -179,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         private var runtimeInstance: GeckoRuntime? = null
 
         @Volatile
-        private var darkExtensionInstalled = false
+        private var darkExtension: WebExtension? = null
 
         private fun toColorScheme(dark: Boolean): Int {
             return if (dark) {
@@ -238,9 +238,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (darkExtensionInstalled) {
-                runtime.webExtensionController
-                    .setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+            val cached = darkExtension
+            if (cached != null) {
+                try {
+                    cached.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+                } catch (_: Exception) {
+                }
                 return
             }
 
@@ -249,8 +252,11 @@ class MainActivity : AppCompatActivity() {
                 .accept(
                     { ext ->
                         if (ext != null) {
-                            darkExtensionInstalled = true
-                            ext.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+                            darkExtension = ext
+                            try {
+                                ext.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+                            } catch (_: Exception) {
+                            }
                         }
                     },
                     { }
