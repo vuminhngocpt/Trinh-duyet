@@ -102,39 +102,6 @@
             android:src="@drawable/ic_arrow_forward" />
 
         <ImageButton
-            android:id="@+id/btnBookmark"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Dấu trang"
-            android:padding="14dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_bookmark" />
-
-        <ImageButton
-            android:id="@+id/btnReader"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Chế độ đọc sách"
-            android:padding="14dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_reader" />
-
-        <ImageButton
-            android:id="@+id/btnDownloads"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Tệp tải về"
-            android:padding="14dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_download" />
-
-        <ImageButton
             android:id="@+id/btnMenu"
             android:layout_width="0dp"
             android:layout_height="match_parent"
