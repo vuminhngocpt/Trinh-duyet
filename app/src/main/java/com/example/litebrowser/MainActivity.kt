@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -30,6 +31,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.ImageViewCompat
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -85,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDownloadMeta: TextView
     private lateinit var pbDownload: ProgressBar
     private lateinit var geckoView: org.mozilla.geckoview.GeckoView
+    private lateinit var btnExitFullscreen: ImageButton
     private lateinit var etUrl: EditText
     private lateinit var progressBar: ProgressBar
     private lateinit var btnTabs: ImageButton
@@ -119,6 +124,7 @@ class MainActivity : AppCompatActivity() {
     private var canGoBack = false
     private var canGoForward = false
     private var isDarkMode = true
+    private var isFullscreen = false
 
     companion object {
         private const val HOME_URL = "https://www.google.com"
@@ -156,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         tvDownloadMeta = findViewById(R.id.tvDownloadMeta)
         pbDownload = findViewById(R.id.pbDownload)
         geckoView = findViewById(R.id.geckoView)
+        btnExitFullscreen = findViewById(R.id.btnExitFullscreen)
         etUrl = findViewById(R.id.etUrl)
         progressBar = findViewById(R.id.progressBar)
 
@@ -186,11 +193,44 @@ class MainActivity : AppCompatActivity() {
         btnForward.setOnClickListener { if (canGoForward) session?.goForward() }
         btnMenu.setOnClickListener { showPopupMenu(it) }
         downloadStatusBar.setOnClickListener { showDownloadsTabDialog() }
+        btnExitFullscreen.setOnClickListener { setFullscreen(false) }
 
         applyTheme()
 
         tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
         switchToTab(0)
+    }
+
+    private fun setFullscreen(enabled: Boolean) {
+        isFullscreen = enabled
+
+        topBar.visibility = if (enabled) View.GONE else View.VISIBLE
+        bottomBar.visibility = if (enabled) View.GONE else View.VISIBLE
+        btnExitFullscreen.visibility = if (enabled) View.VISIBLE else View.GONE
+
+        if (enabled) {
+            downloadStatusBar.visibility = View.GONE
+        } else {
+            updateDownloadBarUi()
+        }
+
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+        if (enabled) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && isFullscreen) {
+            WindowCompat.getInsetsController(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun currentTab(): BrowserTab = tabs[activeTabIndex]
@@ -432,51 +472,157 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val labels = list.map { item ->
-            val stateLabel = when (item.state) {
-                DownloadState.RUNNING -> String.format(Locale.US, "Đang tải (%.1f KB/s)", item.speedKBs)
-                DownloadState.PAUSED -> "Tạm dừng"
-                DownloadState.COMPLETED -> "Hoàn tất"
-                DownloadState.CANCELLED -> "Đã hủy"
-                DownloadState.FAILED -> "Lỗi"
-            }
-            val remainText = if (item.totalBytes > 0L) {
-                formatSize((item.totalBytes - item.downloadedBytes).coerceAtLeast(0L))
-            } else {
-                "--"
-            }
-            "${item.fileName}\n$stateLabel • Đã tải: ${formatSize(item.downloadedBytes)} • Còn lại: $remainText"
-        }.toTypedArray()
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
 
-        AlertDialog.Builder(this)
+        val cardBg = if (isDarkMode) Color.parseColor("#25272A") else Color.parseColor("#F1F3F4")
+        val titleColor = if (isDarkMode) Color.parseColor("#FFFFFF") else Color.parseColor("#202124")
+        val subColor = if (isDarkMode) Color.parseColor("#BDC1C6") else Color.parseColor("#5F6368")
+        val accentColor = if (isDarkMode) Color.parseColor("#8AB4F8") else Color.parseColor("#1A73E8")
+
+        val scroll = ScrollView(this)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(14), px(10), px(14), px(10))
+        }
+        scroll.addView(container)
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Tải về (${list.size})")
-            .setItems(labels) { _, which -> showDownloadItemActions(list[which]) }
+            .setView(scroll)
+            .setNeutralButton("Dọn mục xong/hủy") { _, _ ->
+                synchronized(downloads) {
+                    downloads.entries.removeIf {
+                        it.value.state == DownloadState.COMPLETED ||
+                            it.value.state == DownloadState.CANCELLED
+                    }
+                }
+                updateDownloadBarUi()
+            }
             .setNegativeButton("Đóng", null)
-            .show()
-    }
+            .create()
 
-    private fun showDownloadItemActions(item: DownloadItem) {
-        val builder = AlertDialog.Builder(this)
-            .setTitle(item.fileName)
-            .setMessage("Trạng thái: ${item.state}\nĐã tải: ${formatSize(item.downloadedBytes)}")
+        val refreshRows = mutableListOf<() -> Unit>()
 
-        when (item.state) {
-            DownloadState.COMPLETED -> {
-                builder.setPositiveButton("Mở tệp") { _, _ -> openDownloadedFile(item) }
+        list.forEach { item ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(cardBg)
+                setPadding(px(12), px(10), px(12), px(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(10) }
             }
-            DownloadState.RUNNING -> {
-                builder.setPositiveButton("Tạm dừng") { _, _ -> pauseDownload(item) }
+
+            val tvName = TextView(this).apply {
+                text = item.fileName
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(titleColor)
+                maxLines = 2
             }
-            DownloadState.PAUSED, DownloadState.FAILED -> {
-                builder.setPositiveButton("Tiếp tục") { _, _ -> resumeDownload(item) }
+
+            val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    px(6)
+                ).apply { topMargin = px(6) }
             }
-            DownloadState.CANCELLED -> Unit
+
+            val tvInfo = TextView(this).apply {
+                textSize = 12f
+                setTextColor(subColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = px(4) }
+            }
+
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = px(6) }
+            }
+
+            fun makeBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(accentColor)
+                setPadding(0, px(4), px(16), px(4))
+                setOnClickListener { onClick() }
+            }
+
+            val btnToggle = makeBtn("") {
+                if (item.state == DownloadState.RUNNING) pauseDownload(item) else resumeDownload(item)
+                refreshRows.forEach { it() }
+            }
+            val btnOpen = makeBtn("Mở tệp") {
+                openDownloadedFile(item)
+                dialog.dismiss()
+            }
+            val btnCancel = makeBtn("Hủy") {
+                cancelDownload(item)
+                refreshRows.forEach { it() }
+            }
+
+            actions.addView(btnToggle)
+            actions.addView(btnOpen)
+            actions.addView(btnCancel)
+
+            val bindRow = {
+                val remainText = if (item.totalBytes > 0L) {
+                    formatSize((item.totalBytes - item.downloadedBytes).coerceAtLeast(0L))
+                } else {
+                    "--"
+                }
+                val pct = if (item.totalBytes > 0L) {
+                    ((item.downloadedBytes * 100L) / item.totalBytes).toInt().coerceIn(0, 100)
+                } else {
+                    0
+                }
+
+                pb.isIndeterminate = item.state == DownloadState.RUNNING && item.totalBytes <= 0L
+                pb.progress = if (item.state == DownloadState.COMPLETED) 100 else pct
+
+                val statusText = when (item.state) {
+                    DownloadState.RUNNING -> String.format(Locale.US, "Đang tải (%.1f KB/s)", item.speedKBs)
+                    DownloadState.PAUSED -> "Tạm dừng"
+                    DownloadState.COMPLETED -> "Hoàn tất"
+                    DownloadState.CANCELLED -> "Đã hủy"
+                    DownloadState.FAILED -> "Lỗi"
+                }
+
+                tvInfo.text = "$statusText • Đã tải: ${formatSize(item.downloadedBytes)} • Còn lại: $remainText" +
+                    if (item.totalBytes > 0L) " ($pct%)" else ""
+
+                btnToggle.visibility = if (item.state == DownloadState.RUNNING ||
+                    item.state == DownloadState.PAUSED ||
+                    item.state == DownloadState.FAILED
+                ) View.VISIBLE else View.GONE
+                btnToggle.text = if (item.state == DownloadState.RUNNING) "Tạm dừng" else "Tiếp tục"
+
+                btnOpen.visibility = if (item.state == DownloadState.COMPLETED) View.VISIBLE else View.GONE
+                btnCancel.visibility = if (item.state == DownloadState.RUNNING ||
+                    item.state == DownloadState.PAUSED
+                ) View.VISIBLE else View.GONE
+            }
+
+            bindRow()
+            refreshRows.add(bindRow)
+
+            card.addView(tvName)
+            card.addView(pb)
+            card.addView(tvInfo)
+            card.addView(actions)
+            container.addView(card)
         }
 
-        if (item.state == DownloadState.RUNNING || item.state == DownloadState.PAUSED) {
-            builder.setNeutralButton("Hủy tải") { _, _ -> cancelDownload(item) }
-        }
-        builder.setNegativeButton("Đóng", null).show()
+        dialog.show()
     }
 
     private fun hasActiveDownloads(): Boolean = synchronized(downloads) {
@@ -507,6 +653,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDownloadBarUi() {
+        if (isFullscreen) {
+            downloadStatusBar.visibility = View.GONE
+            return
+        }
         val current = synchronized(downloads) {
             downloads.values.lastOrNull {
                 it.state == DownloadState.RUNNING || it.state == DownloadState.PAUSED
@@ -786,7 +936,8 @@ class MainActivity : AppCompatActivity() {
             add(0, 8, 7, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
             add(0, 9, 8, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
             add(0, 10, 9, "Chế độ đọc sách")
-            add(0, 11, 10, "Tải lại trang chủ")
+            add(0, 11, 10, if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình")
+            add(0, 12, 11, "Tải lại trang chủ")
         }
 
         popup.setOnMenuItemClickListener { item ->
@@ -810,7 +961,8 @@ class MainActivity : AppCompatActivity() {
                     true
                 }
                 10 -> { openReaderMode(); true }
-                11 -> {
+                11 -> { setFullscreen(!isFullscreen); true }
+                12 -> {
                     tab.url = HOME_URL
                     session?.loadUri(HOME_URL)
                     true
@@ -830,7 +982,9 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (canGoBack) {
+        if (isFullscreen) {
+            setFullscreen(false)
+        } else if (canGoBack) {
             session?.goBack()
         } else {
             super.onBackPressed()
