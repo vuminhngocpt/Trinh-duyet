@@ -51,12 +51,24 @@
     }
   `;
 
-  function removeAllDarkStyles() {
+  function restoreDefaultLight() {
     document.querySelectorAll(`style#${STYLE_ID}`).forEach((el) => el.remove());
+
     const root = document.documentElement;
     if (root) {
       root.removeAttribute(ATTR);
       root.style.removeProperty("color-scheme");
+      root.style.removeProperty("background");
+      root.style.removeProperty("background-color");
+      root.style.removeProperty("color");
+    }
+
+    const body = document.body;
+    if (body) {
+      body.style.removeProperty("color-scheme");
+      body.style.removeProperty("background");
+      body.style.removeProperty("background-color");
+      body.style.removeProperty("color");
     }
   }
 
@@ -65,7 +77,7 @@
     if (!root) return;
 
     if (!enabled) {
-      removeAllDarkStyles();
+      restoreDefaultLight();
       return;
     }
 
@@ -84,13 +96,13 @@
 
   function syncFromNative() {
     if (typeof browser === "undefined" || !browser.runtime?.sendMessage) {
-      applyStyle(false);
+      restoreDefaultLight();
       return;
     }
     browser.runtime
       .sendMessage({ type: "GET_DARK_MODE" })
       .then((res) => applyStyle(Boolean(res && res.enabled === true)))
-      .catch(() => applyStyle(false));
+      .catch(() => restoreDefaultLight());
   }
 
   syncFromNative();
