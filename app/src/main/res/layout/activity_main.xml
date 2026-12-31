@@ -24,7 +24,7 @@
             android:contentDescription="Tab"
             android:padding="8dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_home" />
+            android:src="@drawable/ic_tabs" />
 
         <EditText
             android:id="@+id/etUrl"
