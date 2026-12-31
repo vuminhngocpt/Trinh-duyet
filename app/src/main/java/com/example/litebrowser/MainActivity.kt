@@ -35,6 +35,13 @@ import java.net.URLEncoder
 
 class MainActivity : AppCompatActivity() {
 
+    private data class BrowserTab(
+        val id: Long,
+        var url: String = HOME_URL,
+        var title: String = "Tab mới",
+        var isDesktopMode: Boolean = false
+    )
+
     private lateinit var rootLayout: LinearLayout
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
@@ -44,13 +51,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: SharedPreferences
 
     private lateinit var themedIcons: List<ImageButton>
-    private lateinit var session: GeckoSession
+    private var session: GeckoSession? = null
 
-    private var currentUrl: String = HOME_URL
-    private var currentTitle: String = "Lite Browser"
+    private val tabs = mutableListOf<BrowserTab>()
+    private var activeTabIndex = 0
+    private var nextTabId = 1L
+
     private var canGoBack = false
     private var canGoForward = false
-    private var isDesktopMode = false
     private var isDarkMode = true
 
     companion object {
@@ -88,15 +96,13 @@ class MainActivity : AppCompatActivity() {
         etUrl = findViewById(R.id.etUrl)
         progressBar = findViewById(R.id.progressBar)
 
-        val btnHome = findViewById<ImageButton>(R.id.btnHome)
+        val btnTabs = findViewById<ImageButton>(R.id.btnTabs)
         val btnReload = findViewById<ImageButton>(R.id.btnReload)
         val btnBack = findViewById<ImageButton>(R.id.btnBack)
         val btnForward = findViewById<ImageButton>(R.id.btnForward)
         val btnMenu = findViewById<ImageButton>(R.id.btnMenu)
 
-        themedIcons = listOf(btnHome, btnReload, btnBack, btnForward, btnMenu)
-
-        setupGeckoSession()
+        themedIcons = listOf(btnTabs, btnReload, btnBack, btnForward, btnMenu)
 
         etUrl.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -111,154 +117,232 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnHome.setOnClickListener { session.loadUri(HOME_URL) }
-        btnReload.setOnClickListener { session.reload() }
-        btnBack.setOnClickListener { if (canGoBack) session.goBack() }
-        btnForward.setOnClickListener { if (canGoForward) session.goForward() }
+        btnTabs.setOnClickListener { showTabsDialog() }
+        btnReload.setOnClickListener { session?.reload() }
+        btnBack.setOnClickListener { if (canGoBack) session?.goBack() }
+        btnForward.setOnClickListener { if (canGoForward) session?.goForward() }
         btnMenu.setOnClickListener { showPopupMenu(it) }
 
         applyTheme()
-        session.loadUri(HOME_URL)
+
+        tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
+        switchToTab(0)
     }
 
-    private fun setupGeckoSession() {
+    private fun currentTab(): BrowserTab = tabs[activeTabIndex]
+
+    private fun switchToTab(index: Int) {
+        if (index !in tabs.indices) return
+        activeTabIndex = index
+        val tab = currentTab()
+
+        etUrl.setText(tab.url)
+        canGoBack = false
+        canGoForward = false
+
+        closeCurrentSession()
+        val newSession = createGeckoSession(tab.isDesktopMode)
+        session = newSession
+        newSession.open(getRuntime(this))
+        geckoView.setSession(newSession)
+        newSession.loadUri(tab.url)
+    }
+
+    private fun createNewTab(url: String = HOME_URL) {
+        tabs.add(BrowserTab(id = nextTabId++, url = url, title = "Tab mới"))
+        switchToTab(tabs.lastIndex)
+    }
+
+    private fun closeTab(index: Int) {
+        if (index !in tabs.indices) return
+        tabs.removeAt(index)
+
+        if (tabs.isEmpty()) {
+            tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
+            switchToTab(0)
+            return
+        }
+
+        val nextIndex = when {
+            index < activeTabIndex -> activeTabIndex - 1
+            index == activeTabIndex -> index.coerceAtMost(tabs.lastIndex)
+            else -> activeTabIndex
+        }
+        switchToTab(nextIndex)
+    }
+
+    private fun showTabsDialog() {
+        val labels = tabs.mapIndexed { idx, tab ->
+            val prefix = if (idx == activeTabIndex) "[Đang mở] " else ""
+            val shortTitle = tab.title.take(36)
+            "$prefix${idx + 1}. $shortTitle\n${tab.url}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Tabs (${tabs.size})")
+            .setItems(labels) { _, which ->
+                switchToTab(which)
+            }
+            .setPositiveButton("Tab mới") { _, _ ->
+                createNewTab(HOME_URL)
+            }
+            .setNeutralButton("Xóa tab này") { _, _ ->
+                closeTab(activeTabIndex)
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun closeCurrentSession() {
+        session?.let {
+            try {
+                it.close()
+            } catch (_: Exception) {
+            }
+        }
+        session = null
+    }
+
+    private fun createGeckoSession(desktopMode: Boolean): GeckoSession {
         val settings = GeckoSessionSettings.Builder()
-            .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+            .userAgentMode(
+                if (desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            )
             .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
             .build()
 
-        session = GeckoSession(settings)
+        return GeckoSession(settings).apply {
+            navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLocationChange(
+                    session: GeckoSession,
+                    url: String?,
+                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean
+                ) {
+                    url?.let {
+                        currentTab().url = it
+                        etUrl.setText(it)
+                    }
+                }
 
-        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLocationChange(
-                session: GeckoSession,
-                url: String?,
-                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
-                hasUserGesture: Boolean
-            ) {
-                url?.let {
-                    currentUrl = it
-                    etUrl.setText(it)
+                override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                    this@MainActivity.canGoBack = canGoBack
+                }
+
+                override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                    this@MainActivity.canGoForward = canGoForward
+                }
+
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest
+                ): GeckoResult<AllowOrDeny>? {
+                    val uri = request.uri
+                    if (uri.startsWith("http://") || uri.startsWith("https://")) {
+                        return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                    }
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                        GeckoResult.fromValue(AllowOrDeny.DENY)
+                    } catch (_: Exception) {
+                        GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                }
+
+                override fun onLoadError(
+                    session: GeckoSession,
+                    uri: String?,
+                    error: WebRequestError
+                ): GeckoResult<String>? {
+                    val html = """
+                        <html><body style='font-family:sans-serif;text-align:center;padding:40px;'>
+                        <h3>Không thể tải trang web</h3>
+                        <p style='color:#666;'>Vui lòng kiểm tra kết nối mạng và thử lại.</p>
+                        </body></html>
+                    """.trimIndent()
+                    return GeckoResult.fromValue("data:text/html;charset=utf-8," + Uri.encode(html))
                 }
             }
 
-            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                this@MainActivity.canGoBack = canGoBack
-            }
-
-            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                this@MainActivity.canGoForward = canGoForward
-            }
-
-            override fun onLoadRequest(
-                session: GeckoSession,
-                request: GeckoSession.NavigationDelegate.LoadRequest
-            ): GeckoResult<AllowOrDeny>? {
-                val uri = request.uri
-                if (uri.startsWith("http://") || uri.startsWith("https://")) {
-                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onPageStart(session: GeckoSession, url: String) {
+                    currentTab().url = url
+                    etUrl.setText(url)
+                    progressBar.progress = 0
+                    progressBar.visibility = View.VISIBLE
                 }
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
-                } catch (_: Exception) {
-                    GeckoResult.fromValue(AllowOrDeny.DENY)
-                }
-            }
 
-            override fun onLoadError(
-                session: GeckoSession,
-                uri: String?,
-                error: WebRequestError
-            ): GeckoResult<String>? {
-                val html = """
-                    <html><body style='font-family:sans-serif;text-align:center;padding:40px;'>
-                    <h3>Không thể tải trang web</h3>
-                    <p style='color:#666;'>Vui lòng kiểm tra kết nối mạng và thử lại.</p>
-                    </body></html>
-                """.trimIndent()
-                return GeckoResult.fromValue("data:text/html;charset=utf-8," + Uri.encode(html))
-            }
-        }
-
-        session.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onPageStart(session: GeckoSession, url: String) {
-                currentUrl = url
-                etUrl.setText(url)
-                progressBar.progress = 0
-                progressBar.visibility = View.VISIBLE
-            }
-
-            override fun onPageStop(session: GeckoSession, success: Boolean) {
-                progressBar.visibility = View.GONE
-            }
-
-            override fun onProgressChange(session: GeckoSession, progress: Int) {
-                progressBar.progress = progress
-                if (progress >= 100) {
+                override fun onPageStop(session: GeckoSession, success: Boolean) {
                     progressBar.visibility = View.GONE
                 }
-            }
-        }
 
-        session.contentDelegate = object : GeckoSession.ContentDelegate {
-            override fun onTitleChange(session: GeckoSession, title: String?) {
-                currentTitle = title?.takeIf { it.isNotBlank() } ?: "Chế độ đọc sách"
+                override fun onProgressChange(session: GeckoSession, progress: Int) {
+                    progressBar.progress = progress
+                    if (progress >= 100) {
+                        progressBar.visibility = View.GONE
+                    }
+                }
             }
 
-            override fun onExternalResponse(
-                session: GeckoSession,
-                response: org.mozilla.geckoview.WebResponse
-            ) {
-                try {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(response.uri))
-                    startActivity(intent)
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Đang mở tệp tải về...",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } catch (_: Exception) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Không hỗ trợ tải trực tiếp tệp này.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+            contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onTitleChange(session: GeckoSession, title: String?) {
+                    currentTab().title = title?.takeIf { it.isNotBlank() } ?: "Tab mới"
+                }
+
+                override fun onExternalResponse(
+                    session: GeckoSession,
+                    response: org.mozilla.geckoview.WebResponse
+                ) {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(response.uri))
+                        startActivity(intent)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Đang mở tệp tải về...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Không hỗ trợ tải trực tiếp tệp này.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         }
-
-        val runtime = getRuntime(this)
-        session.open(runtime)
-        geckoView.setSession(session)
     }
 
     private fun loadUrlOrSearch(input: String) {
         if (input.isEmpty()) return
-        when {
-            input.startsWith("http://") || input.startsWith("https://") -> session.loadUri(input)
-            input.contains(".") && !input.contains(" ") -> session.loadUri("https://$input")
+        val target = when {
+            input.startsWith("http://") || input.startsWith("https://") -> input
+            input.contains(".") && !input.contains(" ") -> "https://$input"
             else -> {
                 val query = try {
                     URLEncoder.encode(input, "UTF-8")
                 } catch (_: UnsupportedEncodingException) {
                     input
                 }
-                session.loadUri("https://www.google.com/search?q=$query")
+                "https://www.google.com/search?q=$query"
             }
         }
+        currentTab().url = target
+        session?.loadUri(target)
     }
 
     private fun translateCurrentPage() {
-        if (currentUrl.isEmpty()) return
-        if (currentUrl.contains("translate.google.com")) {
+        val url = currentTab().url
+        if (url.isEmpty()) return
+        if (url.contains("translate.google.com")) {
             Toast.makeText(this, "Trang này đang được dịch rồi!", Toast.LENGTH_SHORT).show()
             return
         }
         try {
-            val encodedUrl = URLEncoder.encode(currentUrl, "UTF-8")
+            val encodedUrl = URLEncoder.encode(url, "UTF-8")
             val translateUrl = "https://translate.google.com/translate?sl=auto&tl=vi&u=$encodedUrl"
-            session.loadUri(translateUrl)
+            session?.loadUri(translateUrl)
             Toast.makeText(this, "Đang dịch sang Tiếng Việt...", Toast.LENGTH_SHORT).show()
         } catch (_: UnsupportedEncodingException) {
             Toast.makeText(this, "Lỗi mã hóa URL!", Toast.LENGTH_SHORT).show()
@@ -266,9 +350,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveBookmark() {
-        if (currentUrl.isEmpty()) return
+        val url = currentTab().url
+        if (url.isEmpty()) return
         val bookmarks = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toMutableSet() ?: mutableSetOf()
-        if (bookmarks.add(currentUrl)) {
+        if (bookmarks.add(url)) {
             prefs.edit().putStringSet(KEY_BOOKMARKS, bookmarks).apply()
             Toast.makeText(this, "Đã lưu vào Dấu trang!", Toast.LENGTH_SHORT).show()
         } else {
@@ -285,16 +370,20 @@ class MainActivity : AppCompatActivity() {
         val items = bookmarks.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Dấu trang đã lưu")
-            .setItems(items) { _, which -> session.loadUri(items[which]) }
+            .setItems(items) { _, which ->
+                currentTab().url = items[which]
+                session?.loadUri(items[which])
+            }
             .setNegativeButton("Đóng", null)
             .show()
     }
 
     private fun openReaderMode() {
+        val tab = currentTab()
         var fontSize = 16f
         val scrollView = ScrollView(this)
         val textView = TextView(this).apply {
-            text = "URL: $currentUrl\n\nGeckoView không hỗ trợ gọi evaluateJavascript trực tiếp như WebView. Bạn có thể mở liên kết này ở chế độ đọc ngoài hoặc quay lại trang chính."
+            text = "URL: ${tab.url}\n\nGeckoView không hỗ trợ gọi evaluateJavascript trực tiếp như WebView."
             textSize = fontSize
             setPadding(36, 36, 36, 36)
             setLineSpacing(6f, 1.3f)
@@ -304,7 +393,7 @@ class MainActivity : AppCompatActivity() {
         scrollView.addView(textView)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle(currentTitle)
+            .setTitle(tab.title)
             .setView(scrollView)
             .setPositiveButton("A+", null)
             .setNegativeButton("Đóng", null)
@@ -353,41 +442,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPopupMenu(view: View) {
+        val tab = currentTab()
         val popup = PopupMenu(this, view)
         popup.menu.apply {
-            add(0, 1, 0, "Xem dấu trang")
-            add(0, 2, 1, "Dịch trang web")
-            add(0, 3, 2, if (isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
-            add(0, 4, 3, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
-            add(0, 5, 4, "Chế độ đọc sách")
-            add(0, 6, 5, "Tệp đã tải về")
-            add(0, 7, 6, "Xóa dữ liệu phiên (Reload)")
+            add(0, 1, 0, "Tab mới")
+            add(0, 2, 1, "Đóng tab hiện tại")
+            add(0, 3, 2, "Lưu dấu trang")
+            add(0, 4, 3, "Xem dấu trang")
+            add(0, 5, 4, "Dịch trang web")
+            add(0, 6, 5, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
+            add(0, 7, 6, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
+            add(0, 8, 7, "Chế độ đọc sách")
+            add(0, 9, 8, "Tệp đã tải về")
+            add(0, 10, 9, "Tải lại trang chủ")
         }
 
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                1 -> { showBookmarksDialog(); true }
-                2 -> { translateCurrentPage(); true }
-                3 -> {
-                    isDesktopMode = !isDesktopMode
-                    session.settings.userAgentMode =
-                        if (isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                1 -> { createNewTab(HOME_URL); true }
+                2 -> { closeTab(activeTabIndex); true }
+                3 -> { saveBookmark(); true }
+                4 -> { showBookmarksDialog(); true }
+                5 -> { translateCurrentPage(); true }
+                6 -> {
+                    tab.isDesktopMode = !tab.isDesktopMode
+                    session?.settings?.userAgentMode =
+                        if (tab.isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                         else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-                    session.reload()
+                    session?.reload()
                     true
                 }
-                4 -> {
+                7 -> {
                     isDarkMode = !isDarkMode
                     prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode).apply()
                     applyTheme()
                     true
                 }
-                5 -> { openReaderMode(); true }
-                6 -> { openDownloads(); true }
-                7 -> {
-                    session.stop()
-                    session.loadUri(HOME_URL)
-                    Toast.makeText(this, "Đã tải lại phiên mới!", Toast.LENGTH_SHORT).show()
+                8 -> { openReaderMode(); true }
+                9 -> { openDownloads(); true }
+                10 -> {
+                    tab.url = HOME_URL
+                    session?.loadUri(HOME_URL)
                     true
                 }
                 else -> false
@@ -406,16 +501,14 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (canGoBack) {
-            session.goBack()
+            session?.goBack()
         } else {
             super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
-        if (::session.isInitialized) {
-            session.close()
-        }
+        closeCurrentSession()
         super.onDestroy()
     }
 }
