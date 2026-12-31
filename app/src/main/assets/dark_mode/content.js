@@ -1,46 +1,46 @@
 (() => {
-  const STYLE_ID = "lite-browser-force-dark";
+  const STYLE_ID = "lite-dark-mode-style";
   const CSS = `
-    html.lite-force-dark {
-      filter: invert(0.92) hue-rotate(180deg) !important;
-      background: #121212 !important;
+    html {
+      background-color: #121212 !important;
+      color-scheme: dark !important;
     }
-    html.lite-force-dark img,
-    html.lite-force-dark video,
-    html.lite-force-dark canvas,
-    html.lite-force-dark picture,
-    html.lite-force-dark iframe,
-    html.lite-force-dark [style*="background-image"] {
-      filter: invert(1) hue-rotate(180deg) !important;
+    body {
+      background-color: #121212 !important;
+      color: #e8eaed !important;
+    }
+    div, section, article, main, aside, header, footer, nav, ul, li, table, tr, td, th, pre, code {
+      background-color: transparent;
+    }
+    a {
+      color: #8ab4f8 !important;
+    }
+    img, video, canvas, svg, picture, iframe {
+      color-scheme: normal;
     }
   `;
 
-  function applyState(enabled) {
-    let style = document.getElementById(STYLE_ID);
+  function applyStyle(enabled) {
+    let el = document.getElementById(STYLE_ID);
     if (enabled) {
-      if (!style) {
-        style = document.createElement("style");
-        style.id = STYLE_ID;
-        style.textContent = CSS;
-        (document.head || document.documentElement).appendChild(style);
+      if (!el) {
+        el = document.createElement("style");
+        el.id = STYLE_ID;
+        el.textContent = CSS;
+        (document.documentElement || document.head).appendChild(el);
       }
-      document.documentElement.classList.add("lite-force-dark");
-    } else {
-      document.documentElement.classList.remove("lite-force-dark");
-      if (style) style.remove();
+    } else if (el) {
+      el.remove();
     }
   }
 
-  browser.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "SET_DARK_MODE") {
-      applyState(Boolean(msg.enabled));
-    }
-  });
+  browser.runtime.sendMessage({ type: "GET_DARK_MODE" })
+    .then((res) => applyStyle(Boolean(res && res.enabled)))
+    .catch(() => applyStyle(true));
 
-  const port = browser.runtime.connectNative("lite_dark_mode");
-  port.onMessage.addListener((msg) => {
-    if (msg && typeof msg.enabled === "boolean") {
-      applyState(msg.enabled);
+  browser.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === "DARK_MODE") {
+      applyStyle(Boolean(msg.enabled));
     }
   });
 })();
