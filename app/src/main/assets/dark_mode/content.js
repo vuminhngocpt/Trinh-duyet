@@ -1,84 +1,90 @@
 (() => {
   const STYLE_ID = "lite-dark-mode-style";
+  const ATTR = "data-lite-dark";
+
   const CSS = `
-    :root, html, body {
-      background-color: #121212 !important;
-      color: #e8eaed !important;
+    html[${ATTR}="1"] {
       color-scheme: dark !important;
+      background-color: #121212 !important;
     }
 
-    body * {
-      background-color: transparent !important;
-      border-color: #2c2f33 !important;
-    }
-
-    html body,
-    html body div,
-    html body section,
-    html body article,
-    html body main,
-    html body aside,
-    html body header,
-    html body footer,
-    html body nav,
-    html body ul,
-    html body li,
-    html body table,
-    html body tr,
-    html body td,
-    html body th,
-    html body dialog,
-    html body [class*="popup"],
-    html body [class*="modal"],
-    html body [class*="card"],
-    html body [class*="box"],
-    html body [class*="menu"],
-    html body [class*="dropdown"] {
+    html[${ATTR}="1"] body {
       background-color: #121212 !important;
       color: #e8eaed !important;
     }
 
-    h1, h2, h3, h4, h5, h6, p, span, label, li, td, th, dt, dd {
+    html[${ATTR}="1"] :is(
+      main, article, section, aside, header, footer, nav,
+      table, thead, tbody, tr, td, th, dialog,
+      [role="dialog"], [class*="modal"], [class*="popup"],
+      [class*="drawer"], [class*="menu"], [class*="dropdown"],
+      [class*="card"], [class*="sheet"]
+    ) {
+      background-color: #181a1d !important;
+      color: #e8eaed !important;
+      border-color: #30343a !important;
+    }
+
+    html[${ATTR}="1"] :is(h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend) {
       color: #e8eaed !important;
     }
 
-    a, a * {
+    html[${ATTR}="1"] a,
+    html[${ATTR}="1"] a * {
       color: #8ab4f8 !important;
     }
 
-    input, textarea, select, button {
-      background-color: #1f1f1f !important;
+    html[${ATTR}="1"] :is(input, textarea, select, button) {
+      background-color: #1f2226 !important;
       color: #e8eaed !important;
       border-color: #3c4043 !important;
     }
 
-    img, video, canvas, svg, picture, iframe {
-      background-color: transparent !important;
+    html[${ATTR}="1"] :is(img, video, canvas, svg, picture, iframe, [data-lite-ignore]) {
       filter: none !important;
     }
   `;
 
+  function removeAllDarkStyles() {
+    document.querySelectorAll(`style#${STYLE_ID}`).forEach((el) => el.remove());
+    const root = document.documentElement;
+    if (root) {
+      root.removeAttribute(ATTR);
+      root.style.removeProperty("color-scheme");
+    }
+  }
+
   function applyStyle(enabled) {
+    const root = document.documentElement;
+    if (!root) return;
+
+    if (!enabled) {
+      removeAllDarkStyles();
+      return;
+    }
+
+    root.setAttribute(ATTR, "1");
     let el = document.getElementById(STYLE_ID);
-    if (enabled) {
-      if (!el) {
-        el = document.createElement("style");
-        el.id = STYLE_ID;
-        el.textContent = CSS;
-      }
-      const target = document.head || document.documentElement;
-      if (target && el.parentNode !== target) {
-        target.appendChild(el);
-      }
-    } else if (el) {
-      el.remove();
+    if (!el) {
+      el = document.createElement("style");
+      el.id = STYLE_ID;
+      el.textContent = CSS;
+    }
+    const target = document.head || root;
+    if (target && el.parentNode !== target) {
+      target.appendChild(el);
     }
   }
 
   function syncFromNative() {
-    browser.runtime.sendMessage({ type: "GET_DARK_MODE" })
-      .then((res) => applyStyle(Boolean(res && res.enabled)))
-      .catch(() => applyStyle(true));
+    if (typeof browser === "undefined" || !browser.runtime?.sendMessage) {
+      applyStyle(false);
+      return;
+    }
+    browser.runtime
+      .sendMessage({ type: "GET_DARK_MODE" })
+      .then((res) => applyStyle(Boolean(res && res.enabled === true)))
+      .catch(() => applyStyle(false));
   }
 
   syncFromNative();
@@ -87,9 +93,11 @@
     document.addEventListener("DOMContentLoaded", syncFromNative, { once: true });
   }
 
-  browser.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "DARK_MODE") {
-      applyStyle(Boolean(msg.enabled));
-    }
-  });
+  if (typeof browser !== "undefined" && browser.runtime?.onMessage) {
+    browser.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === "DARK_MODE") {
+        applyStyle(Boolean(msg.enabled));
+      }
+    });
+  }
 })();
