@@ -137,6 +137,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val surfaceRecoveryRunnable = Runnable {
+        val current = session ?: return@Runnable
+        val savedUrl = prefs.getString(KEY_LAST_URL, currentTab().url).orEmpty()
+        if (savedUrl.startsWith("http") &&
+            (etUrl.text.toString() == "about:blank" || currentTab().url == "about:blank")
+        ) {
+            currentTab().url = savedUrl
+            etUrl.setText(savedUrl)
+            try {
+                current.loadUri(savedUrl)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private var canGoBack = false
     private var canGoForward = false
     private var isDarkMode = true
@@ -224,8 +239,9 @@ class MainActivity : AppCompatActivity() {
 
         applyTheme()
 
-        val initialUrl = prefs.getString(KEY_LAST_URL, HOME_URL)
-            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val savedStateUrl = savedInstanceState?.getString(KEY_LAST_URL)
+        val initialUrl = listOfNotNull(savedStateUrl, prefs.getString(KEY_LAST_URL, null), HOME_URL)
+            .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
             ?: HOME_URL
         tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
         switchToTab(0)
@@ -256,8 +272,18 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val url = tabs.getOrNull(activeTabIndex)?.url
+        if (!url.isNullOrBlank() && url != "about:blank") {
+            outState.putString(KEY_LAST_URL, url)
+            prefs.edit().putString(KEY_LAST_URL, url).apply()
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         val url = tabs.getOrNull(activeTabIndex)?.url
         if (!url.isNullOrBlank() && url != "about:blank") {
             prefs.edit().putString(KEY_LAST_URL, url).apply()
@@ -274,7 +300,10 @@ class MainActivity : AppCompatActivity() {
         resetChromeBarsImmediate()
 
         val current = session
-        val savedUrl = currentTab().url
+        val savedUrl = prefs.getString(KEY_LAST_URL, currentTab().url)
+            ?.takeIf { it.startsWith("http") }
+            ?: currentTab().url
+
         if (current != null) {
             try {
                 if (!current.isOpen) {
@@ -291,6 +320,8 @@ class MainActivity : AppCompatActivity() {
                             etUrl.setText(savedUrl)
                         }
                     }
+                    uiHandler.removeCallbacks(surfaceRecoveryRunnable)
+                    uiHandler.postDelayed(surfaceRecoveryRunnable, 1500L)
                 }
             } catch (_: Exception) {
                 switchToTab(activeTabIndex)
@@ -1056,13 +1087,13 @@ class MainActivity : AppCompatActivity() {
                     perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                     hasUserGesture: Boolean
                 ) {
-                    if (url.isNullOrBlank()) return
+                    if (url.isNullOrBlank() || url == "about:blank") return
                     val tab = currentTab()
-                    if (url == "about:blank" && tab.url.startsWith("http")) {
-                        return
-                    }
                     tab.url = url
-                    etUrl.setText(url)
+                    if (!etUrl.hasFocus()) {
+                        etUrl.setText(url)
+                    }
+                    prefs.edit().putString(KEY_LAST_URL, url).apply()
                 }
 
                 override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -1106,8 +1137,11 @@ class MainActivity : AppCompatActivity() {
 
             progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
+                    if (url == "about:blank") return
                     currentTab().url = url
-                    etUrl.setText(url)
+                    if (!etUrl.hasFocus()) {
+                        etUrl.setText(url)
+                    }
                     progressBar.progress = 0
                     progressBar.visibility = View.VISIBLE
                 }
@@ -1350,6 +1384,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         stopDownloadPolling()
         downloads.values.forEach { it.pauseFlag.set(true) }
         downloadExecutor.shutdownNow()
