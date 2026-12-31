@@ -13,6 +13,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -41,6 +44,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebRequestError
 import java.io.UnsupportedEncodingException
 import java.net.URLEncoder
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,6 +63,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootLayout: LinearLayout
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
+    private lateinit var downloadStatusBar: LinearLayout
+    private lateinit var tvDownloadTitle: TextView
+    private lateinit var tvDownloadMeta: TextView
+    private lateinit var pbDownload: ProgressBar
     private lateinit var geckoView: org.mozilla.geckoview.GeckoView
     private lateinit var etUrl: EditText
     private lateinit var progressBar: ProgressBar
@@ -73,6 +81,23 @@ class MainActivity : AppCompatActivity() {
     private var nextTabId = 1L
 
     private var pendingDownloadRequest: PendingDownload? = null
+
+    private val activeDownloadIds = LinkedHashSet<Long>()
+    private val lastBytesMap = HashMap<Long, Long>()
+    private val lastTimeMap = HashMap<Long, Long>()
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var isPollingDownloads = false
+
+    private val downloadPollRunnable = object : Runnable {
+        override fun run() {
+            updateActiveDownloadsUi()
+            if (activeDownloadIds.isNotEmpty()) {
+                uiHandler.postDelayed(this, 600L)
+            } else {
+                isPollingDownloads = false
+            }
+        }
+    }
 
     private var canGoBack = false
     private var canGoForward = false
@@ -110,6 +135,10 @@ class MainActivity : AppCompatActivity() {
         rootLayout = findViewById(R.id.rootLayout)
         topBar = findViewById(R.id.topBar)
         bottomBar = findViewById(R.id.bottomBar)
+        downloadStatusBar = findViewById(R.id.downloadStatusBar)
+        tvDownloadTitle = findViewById(R.id.tvDownloadTitle)
+        tvDownloadMeta = findViewById(R.id.tvDownloadMeta)
+        pbDownload = findViewById(R.id.pbDownload)
         geckoView = findViewById(R.id.geckoView)
         etUrl = findViewById(R.id.etUrl)
         progressBar = findViewById(R.id.progressBar)
@@ -140,6 +169,7 @@ class MainActivity : AppCompatActivity() {
         btnBack.setOnClickListener { if (canGoBack) session?.goBack() }
         btnForward.setOnClickListener { if (canGoForward) session?.goForward() }
         btnMenu.setOnClickListener { showPopupMenu(it) }
+        downloadStatusBar.setOnClickListener { openDownloads() }
 
         applyTheme()
 
@@ -254,7 +284,11 @@ class MainActivity : AppCompatActivity() {
                 setAllowedOverRoaming(true)
             }
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
+            val downloadId = dm.enqueue(request)
+            activeDownloadIds.add(downloadId)
+            lastBytesMap[downloadId] = 0L
+            lastTimeMap[downloadId] = SystemClock.elapsedRealtime()
+            startDownloadPolling()
             Toast.makeText(this, "Đang tải: $fileName", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             try {
@@ -262,6 +296,106 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 Toast.makeText(this, "Không thể tải tệp này.", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private fun startDownloadPolling() {
+        if (!isPollingDownloads) {
+            isPollingDownloads = true
+            uiHandler.removeCallbacks(downloadPollRunnable)
+            uiHandler.post(downloadPollRunnable)
+        }
+    }
+
+    private fun stopDownloadPolling() {
+        isPollingDownloads = false
+        uiHandler.removeCallbacks(downloadPollRunnable)
+    }
+
+    private fun formatSize(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe < 1024L -> "$safe B"
+            safe < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024.0)
+            safe < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f MB", safe / (1024.0 * 1024.0))
+            else -> String.format(Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+        }
+    }
+
+    private fun updateActiveDownloadsUi() {
+        if (activeDownloadIds.isEmpty()) {
+            downloadStatusBar.visibility = View.GONE
+            return
+        }
+
+        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val query = DownloadManager.Query().setFilterById(*activeDownloadIds.toLongArray())
+        val now = SystemClock.elapsedRealtime()
+
+        val finishedIds = mutableListOf<Long>()
+        var shownAny = false
+
+        dm.query(query)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
+            val titleIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TITLE)
+            val bytesIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+
+            while (cursor.moveToNext()) {
+                val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                val title = if (titleIdx >= 0) cursor.getString(titleIdx) ?: "Tệp tải về" else "Tệp tải về"
+                val downloaded = if (bytesIdx >= 0) cursor.getLong(bytesIdx) else 0L
+                val total = if (totalIdx >= 0) cursor.getLong(totalIdx) else -1L
+                val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else DownloadManager.STATUS_RUNNING
+
+                val prevBytes = lastBytesMap[id] ?: downloaded
+                val prevTime = lastTimeMap[id] ?: now
+                val dtMs = (now - prevTime).coerceAtLeast(1L)
+                val speedKBs = if (dtMs >= 200L) {
+                    ((downloaded - prevBytes).coerceAtLeast(0L) * 1000.0) / (dtMs * 1024.0)
+                } else {
+                    0.0
+                }
+                lastBytesMap[id] = downloaded
+                lastTimeMap[id] = now
+
+                if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) {
+                    finishedIds.add(id)
+                    continue
+                }
+
+                if (!shownAny) {
+                    shownAny = true
+                    downloadStatusBar.visibility = View.VISIBLE
+                    val queueNote = if (activeDownloadIds.size > 1) " (+${activeDownloadIds.size - 1})" else ""
+                    tvDownloadTitle.text = "$title$queueNote"
+
+                    val speedText = String.format(Locale.US, "%.1f KB/s", speedKBs)
+                    val downloadedText = formatSize(downloaded)
+
+                    if (total > 0L) {
+                        val remaining = (total - downloaded).coerceAtLeast(0L)
+                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                        pbDownload.isIndeterminate = false
+                        pbDownload.progress = pct
+                        tvDownloadMeta.text = "$speedText • Đã tải: $downloadedText • Còn lại: ${formatSize(remaining)} ($pct%)"
+                    } else {
+                        pbDownload.isIndeterminate = true
+                        tvDownloadMeta.text = "$speedText • Đã tải: $downloadedText • Còn lại: --"
+                    }
+                }
+            }
+        }
+
+        finishedIds.forEach { id ->
+            activeDownloadIds.remove(id)
+            lastBytesMap.remove(id)
+            lastTimeMap.remove(id)
+        }
+
+        if (!shownAny && activeDownloadIds.isEmpty()) {
+            downloadStatusBar.visibility = View.GONE
         }
     }
 
@@ -496,6 +630,9 @@ class MainActivity : AppCompatActivity() {
             rootLayout.setBackgroundColor(Color.parseColor("#121212"))
             topBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
             bottomBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
+            downloadStatusBar.setBackgroundColor(Color.parseColor("#262626"))
+            tvDownloadTitle.setTextColor(Color.parseColor("#FFFFFF"))
+            tvDownloadMeta.setTextColor(Color.parseColor("#BDC1C6"))
             etUrl.setBackgroundResource(R.drawable.bg_url_bar_dark)
             etUrl.setTextColor(Color.parseColor("#FFFFFF"))
             etUrl.setHintTextColor(Color.parseColor("#9AA0A6"))
@@ -503,6 +640,9 @@ class MainActivity : AppCompatActivity() {
             rootLayout.setBackgroundColor(Color.parseColor("#FFFFFF"))
             topBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
             bottomBar.setBackgroundColor(Color.parseColor("#F8F9FA"))
+            downloadStatusBar.setBackgroundColor(Color.parseColor("#E8EAED"))
+            tvDownloadTitle.setTextColor(Color.parseColor("#202124"))
+            tvDownloadMeta.setTextColor(Color.parseColor("#5F6368"))
             etUrl.setBackgroundResource(R.drawable.bg_url_bar_light)
             etUrl.setTextColor(Color.parseColor("#202124"))
             etUrl.setHintTextColor(Color.parseColor("#5F6368"))
@@ -580,6 +720,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopDownloadPolling()
         closeCurrentSession()
         super.onDestroy()
     }
