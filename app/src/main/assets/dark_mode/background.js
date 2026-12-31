@@ -1,32 +1,38 @@
-let darkModeEnabled = true;
-let nativePort = null;
+let port = null;
+let enabled = true;
 
-function broadcastToTabs() {
+function broadcast() {
   browser.tabs.query({}).then((tabs) => {
     for (const tab of tabs) {
       if (tab.id != null) {
-        browser.tabs.sendMessage(tab.id, {
-          type: "SET_DARK_MODE",
-          enabled: darkModeEnabled
-        }).catch(() => {});
+        browser.tabs.sendMessage(tab.id, { type: "DARK_MODE", enabled }).catch(() => {});
       }
     }
   }).catch(() => {});
 }
 
-browser.runtime.onConnectExternal.addListener((port) => {
-  if (port.name !== "lite_dark_mode") return;
-  nativePort = port;
-  port.postMessage({ enabled: darkModeEnabled });
-  port.onMessage.addListener((msg) => {
-    if (msg && typeof msg.enabled === "boolean") {
-      darkModeEnabled = msg.enabled;
-      broadcastToTabs();
-    }
-  });
+function connectNative() {
+  try {
+    port = browser.runtime.connectNative("lite_dark_mode");
+    port.onMessage.addListener((msg) => {
+      if (msg && typeof msg.enabled === "boolean") {
+        enabled = msg.enabled;
+        broadcast();
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      port = null;
+      setTimeout(connectNative, 1500);
+    });
+  } catch (_) {
+    setTimeout(connectNative, 2000);
+  }
+}
+
+browser.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "GET_DARK_MODE") {
+    return Promise.resolve({ enabled });
+  }
 });
 
-browser.runtime.onConnect.addListener((port) => {
-  if (port.name !== "lite_dark_mode") return;
-  port.postMessage({ enabled: darkModeEnabled });
-});
+connectNative();
