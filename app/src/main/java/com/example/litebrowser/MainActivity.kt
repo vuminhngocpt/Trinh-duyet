@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         downloadStatusBar.setOnClickListener { showDownloadsTabDialog() }
         btnExitFullscreen.setOnClickListener { setFullscreen(false) }
 
-        applyTheme()
+        applyTheme(reloadTab = false)
 
         val savedStateUrl = savedInstanceState?.getString(KEY_LAST_URL)
         val initialUrl = listOfNotNull(savedStateUrl, prefs.getString(KEY_LAST_URL, null), HOME_URL)
@@ -338,6 +338,19 @@ class MainActivity : AppCompatActivity() {
         try {
             port.postMessage(JSONObject().put("enabled", isDarkMode))
         } catch (_: Exception) {
+            darkExtensionPort = null
+        }
+    }
+
+    private fun reloadCurrentTabForTheme() {
+        val current = session ?: return
+        if (tabs.isEmpty()) return
+        val url = currentTab().url
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            try {
+                current.reload()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1378,8 +1391,8 @@ class MainActivity : AppCompatActivity() {
         showDownloadsTabDialog()
     }
 
-    private fun applyTheme() {
-        getRuntime(this, isDarkMode)
+    private fun applyTheme(reloadTab: Boolean = true) {
+        val runtime = getRuntime(this, isDarkMode)
 
         val iconColor = if (isDarkMode) Color.parseColor("#E8EAED") else Color.parseColor("#3C4043")
         val tintList = ColorStateList.valueOf(iconColor)
@@ -1412,7 +1425,19 @@ class MainActivity : AppCompatActivity() {
             ImageViewCompat.setImageTintList(btn, tintList)
         }
         updateTabButtonBadge()
-        pushDarkModeToExtension()
+
+        if (darkExtensionPort == null) {
+            ensureDarkModeExtension(runtime, isDarkMode) { port ->
+                darkExtensionPort = port
+                pushDarkModeToExtension()
+            }
+        } else {
+            pushDarkModeToExtension()
+        }
+
+        if (reloadTab) {
+            reloadCurrentTabForTheme()
+        }
     }
 
     private fun showPopupMenu(view: View) {
@@ -1450,7 +1475,7 @@ class MainActivity : AppCompatActivity() {
                 9 -> {
                     isDarkMode = !isDarkMode
                     prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode).apply()
-                    applyTheme()
+                    applyTheme(reloadTab = true)
                     true
                 }
                 10 -> { openReaderMode(); true }
