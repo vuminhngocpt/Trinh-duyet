@@ -1,18 +1,23 @@
 package com.example.litebrowser
 
+import android.Manifest
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -29,6 +34,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -45,6 +51,7 @@ import org.mozilla.geckoview.WebRequestError
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.UnsupportedEncodingException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -72,7 +79,8 @@ class MainActivity : AppCompatActivity() {
         val url: String,
         val fileName: String,
         val mimeType: String,
-        val file: File,
+        var file: File? = null,
+        var contentUri: Uri? = null,
         @Volatile var downloadedBytes: Long = 0L,
         @Volatile var totalBytes: Long = -1L,
         @Volatile var speedKBs: Double = 0.0,
@@ -105,6 +113,7 @@ class MainActivity : AppCompatActivity() {
     private val downloadExecutor = Executors.newCachedThreadPool()
     private val downloads = LinkedHashMap<Long, DownloadItem>()
     private val activeWorkers = ConcurrentHashMap<Long, Boolean>()
+    private var pendingDownloadItem: DownloadItem? = null
     private var nextDownloadId = 1L
 
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -131,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_DARK_MODE = "dark_mode"
+        private const val REQUEST_STORAGE_PERMISSION = 1001
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -308,28 +318,47 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val baseDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
-        if (!baseDir.exists()) baseDir.mkdirs()
-
         val cleanUrl = url.substringBefore("?").substringBefore("#")
         val ext = MimeTypeMap.getFileExtensionFromUrl(cleanUrl)?.lowercase()
         val guessedMime = mimeType?.substringBefore(";")?.trim()
             ?: ext?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
             ?: "application/octet-stream"
         val fileName = URLUtil.guessFileName(url, null, guessedMime)
-        val outFile = File(baseDir, fileName)
+
+        val legacyFile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, fileName)
+        } else {
+            null
+        }
 
         val item = DownloadItem(
             id = nextDownloadId++,
             url = url,
             fileName = fileName,
             mimeType = guessedMime,
-            file = outFile,
-            downloadedBytes = if (outFile.exists()) outFile.length() else 0L
+            file = legacyFile,
+            downloadedBytes = legacyFile?.takeIf { it.exists() }?.length() ?: 0L
         )
 
         synchronized(downloads) {
             downloads[item.id] = item
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            item.state = DownloadState.PAUSED
+            pendingDownloadItem = item
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                REQUEST_STORAGE_PERMISSION
+            )
+            updateDownloadBarUi()
+            return
         }
 
         startDownloadWorker(item)
@@ -337,7 +366,97 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Đang tải: $fileName", Toast.LENGTH_SHORT).show()
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_STORAGE_PERMISSION) {
+            val pending = pendingDownloadItem
+            pendingDownloadItem = null
+            if (pending == null) return
+
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = File(dir, pending.fileName)
+                pending.file = outFile
+                pending.downloadedBytes = if (outFile.exists()) outFile.length() else 0L
+                startDownloadWorker(pending)
+                startDownloadPolling()
+                Toast.makeText(this, "Đang tải: ${pending.fileName}", Toast.LENGTH_SHORT).show()
+            } else {
+                pending.state = DownloadState.FAILED
+                updateDownloadBarUi()
+                Toast.makeText(this, "Cần quyền lưu trữ để tải vào Downloads.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun openPublicOutputStream(
+        item: DownloadItem,
+        append: Boolean
+    ): Pair<OutputStream?, Uri?> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = contentResolver
+            var uri = item.contentUri
+            if (uri == null || !append) {
+                if (uri != null) {
+                    resolver.delete(uri, null, null)
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, item.fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, item.mimeType)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                item.contentUri = uri
+            }
+            val targetUri = uri ?: return Pair(null, null)
+            val mode = if (append) "wa" else "w"
+            Pair(resolver.openOutputStream(targetUri, mode), targetUri)
+        } else {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = item.file ?: File(dir, item.fileName).also { item.file = it }
+            Pair(FileOutputStream(outFile, append), null)
+        }
+    }
+
+    private fun publishMediaStoreDownload(item: DownloadItem, completed: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val uri = item.contentUri ?: return
+        try {
+            if (completed) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                contentResolver.update(uri, values, null, null)
+            } else if (item.state == DownloadState.CANCELLED) {
+                contentResolver.delete(uri, null, null)
+                item.contentUri = null
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startDownloadWorker(item: DownloadItem) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            item.state = DownloadState.PAUSED
+            pendingDownloadItem = item
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                REQUEST_STORAGE_PERMISSION
+            )
+            return
+        }
+
         if (activeWorkers.putIfAbsent(item.id, true) != null) return
         item.pauseFlag.set(false)
         item.cancelFlag.set(false)
@@ -346,9 +465,14 @@ class MainActivity : AppCompatActivity() {
         downloadExecutor.execute {
             var conn: HttpURLConnection? = null
             var input: InputStream? = null
-            var output: FileOutputStream? = null
+            var output: OutputStream? = null
             try {
-                var existingBytes = if (item.file.exists()) item.file.length() else 0L
+                var existingBytes = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    item.file?.takeIf { it.exists() }?.length() ?: 0L
+                } else {
+                    item.downloadedBytes.coerceAtLeast(0L)
+                }
+
                 val urlObj = URL(item.url)
                 conn = (urlObj.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
@@ -370,8 +494,13 @@ class MainActivity : AppCompatActivity() {
                 item.totalBytes = if (contentLength > 0L) existingBytes + contentLength else -1L
                 item.downloadedBytes = existingBytes
 
+                val (outStream, _) = openPublicOutputStream(item, appendMode)
+                if (outStream == null) {
+                    item.state = DownloadState.FAILED
+                    return@execute
+                }
+                output = outStream
                 input = conn.inputStream
-                output = FileOutputStream(item.file, appendMode)
 
                 val buffer = ByteArray(16 * 1024)
                 var lastTick = SystemClock.elapsedRealtime()
@@ -405,6 +534,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 output.flush()
+                publishMediaStoreDownload(item, item.state == DownloadState.COMPLETED)
             } catch (_: Exception) {
                 if (!item.cancelFlag.get() && !item.pauseFlag.get()) {
                     item.state = DownloadState.FAILED
@@ -415,8 +545,9 @@ class MainActivity : AppCompatActivity() {
                 try { input?.close() } catch (_: Exception) {}
                 conn?.disconnect()
                 activeWorkers.remove(item.id)
-                if (item.state == DownloadState.CANCELLED && item.file.exists()) {
-                    item.file.delete()
+                if (item.state == DownloadState.CANCELLED) {
+                    item.file?.let { if (it.exists()) it.delete() }
+                    publishMediaStoreDownload(item, false)
                 }
                 uiHandler.post { updateDownloadBarUi() }
             }
@@ -440,21 +571,30 @@ class MainActivity : AppCompatActivity() {
         item.cancelFlag.set(true)
         item.pauseFlag.set(false)
         item.state = DownloadState.CANCELLED
-        if (item.file.exists()) item.file.delete()
+        item.file?.let { if (it.exists()) it.delete() }
+        publishMediaStoreDownload(item, false)
         updateDownloadBarUi()
     }
 
     private fun openDownloadedFile(item: DownloadItem) {
-        if (!item.file.exists() || item.state != DownloadState.COMPLETED) {
+        if (item.state != DownloadState.COMPLETED) {
             Toast.makeText(this, "Tệp chưa tải xong hoặc không tồn tại.", Toast.LENGTH_SHORT).show()
             return
         }
         try {
-            val uri = FileProvider.getUriForFile(
-                this,
-                "${applicationContext.packageName}.fileprovider",
-                item.file
-            )
+            val uri: Uri = item.contentUri ?: run {
+                val file = item.file ?: return@run null
+                if (!file.exists()) return@run null
+                FileProvider.getUriForFile(
+                    this,
+                    "${applicationContext.packageName}.fileprovider",
+                    file
+                )
+            } ?: run {
+                Toast.makeText(this, "Không tìm thấy tệp đã lưu.", Toast.LENGTH_SHORT).show()
+                return
+            }
+
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, item.mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
