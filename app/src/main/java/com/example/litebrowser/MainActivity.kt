@@ -181,6 +181,12 @@ class MainActivity : AppCompatActivity() {
         @Volatile
         private var darkExtension: WebExtension? = null
 
+        @Volatile
+        private var latestDarkMode: Boolean = true
+
+        @Volatile
+        private var activePortOwner: java.lang.ref.WeakReference<MainActivity>? = null
+
         private fun toColorScheme(dark: Boolean): Int {
             return if (dark) {
                 GeckoRuntimeSettings.COLOR_SCHEME_DARK
@@ -193,6 +199,7 @@ class MainActivity : AppCompatActivity() {
             val existing = runtimeInstance
             if (existing != null) {
                 if (darkMode != null) {
+                    latestDarkMode = darkMode
                     applyRuntimeColorScheme(existing, darkMode)
                 }
                 return existing
@@ -201,6 +208,7 @@ class MainActivity : AppCompatActivity() {
                 runtimeInstance ?: run {
                     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     val initialDark = darkMode ?: prefs.getBoolean(KEY_DARK_MODE, true)
+                    latestDarkMode = initialDark
                     GeckoRuntime.create(
                         context.applicationContext,
                         GeckoRuntimeSettings.Builder()
@@ -219,31 +227,60 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        private fun ensureDarkModeExtension(
-            runtime: GeckoRuntime,
-            initialEnabled: Boolean,
-            onPortReady: (WebExtension.Port) -> Unit
-        ) {
+        private fun postEnabledToPort(port: WebExtension.Port, enabled: Boolean) {
+            try {
+                port.postMessage(JSONObject().put("enabled", enabled))
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun attachMessageDelegate(ext: WebExtension) {
             val messageDelegate = object : WebExtension.MessageDelegate {
                 override fun onConnect(port: WebExtension.Port) {
-                    onPortReady(port)
-                    try {
-                        port.postMessage(JSONObject().put("enabled", initialEnabled))
-                    } catch (_: Exception) {
+                    val owner = activePortOwner?.get()
+                    if (owner != null && !owner.isFinishing && !owner.isDestroyed) {
+                        owner.darkExtensionPort = port
+                        postEnabledToPort(port, owner.isDarkMode)
+                    } else {
+                        postEnabledToPort(port, latestDarkMode)
                     }
+
                     port.setDelegate(object : WebExtension.PortDelegate {
-                        override fun onDisconnect(port: WebExtension.Port) {
+                        override fun onDisconnect(disconnectedPort: WebExtension.Port) {
+                            val currentOwner = activePortOwner?.get()
+                            if (currentOwner != null && currentOwner.darkExtensionPort === disconnectedPort) {
+                                currentOwner.darkExtensionPort = null
+                            }
                         }
                     })
                 }
             }
 
+            try {
+                ext.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun ensureDarkModeExtension(
+            activity: MainActivity,
+            runtime: GeckoRuntime,
+            enabled: Boolean,
+            onPortReady: ((WebExtension.Port) -> Unit)? = null
+        ) {
+            latestDarkMode = enabled
+            activePortOwner = java.lang.ref.WeakReference(activity)
+
+            val existingPort = activity.darkExtensionPort
+            if (existingPort != null) {
+                postEnabledToPort(existingPort, enabled)
+                onPortReady?.invoke(existingPort)
+                return
+            }
+
             val cached = darkExtension
             if (cached != null) {
-                try {
-                    cached.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
-                } catch (_: Exception) {
-                }
+                attachMessageDelegate(cached)
                 return
             }
 
@@ -253,10 +290,7 @@ class MainActivity : AppCompatActivity() {
                     { ext ->
                         if (ext != null) {
                             darkExtension = ext
-                            try {
-                                ext.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
-                            } catch (_: Exception) {
-                            }
+                            attachMessageDelegate(ext)
                         }
                     },
                     { }
@@ -273,9 +307,10 @@ class MainActivity : AppCompatActivity() {
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true)
+        latestDarkMode = isDarkMode
         val runtime = getRuntime(this, isDarkMode)
 
-        ensureDarkModeExtension(runtime, isDarkMode) { port ->
+        ensureDarkModeExtension(this, runtime, isDarkMode) { port ->
             darkExtensionPort = port
             pushDarkModeToExtension()
         }
@@ -334,6 +369,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pushDarkModeToExtension() {
+        latestDarkMode = isDarkMode
         val port = darkExtensionPort ?: return
         try {
             port.postMessage(JSONObject().put("enabled", isDarkMode))
@@ -347,10 +383,14 @@ class MainActivity : AppCompatActivity() {
         if (tabs.isEmpty()) return
         val url = currentTab().url
         if (url.startsWith("http://") || url.startsWith("https://")) {
-            try {
-                current.reload()
-            } catch (_: Exception) {
-            }
+            uiHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && session === current && current.isOpen) {
+                    try {
+                        current.reload()
+                    } catch (_: Exception) {
+                    }
+                }
+            }, 180L)
         }
     }
 
@@ -406,7 +446,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         resetChromeBarsImmediate()
         val runtime = getRuntime(this, isDarkMode)
-        ensureDarkModeExtension(runtime, isDarkMode) { port ->
+        ensureDarkModeExtension(this, runtime, isDarkMode) { port ->
             darkExtensionPort = port
             pushDarkModeToExtension()
         }
@@ -1392,6 +1432,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyTheme(reloadTab: Boolean = true) {
+        latestDarkMode = isDarkMode
         val runtime = getRuntime(this, isDarkMode)
 
         val iconColor = if (isDarkMode) Color.parseColor("#E8EAED") else Color.parseColor("#3C4043")
@@ -1426,12 +1467,8 @@ class MainActivity : AppCompatActivity() {
         }
         updateTabButtonBadge()
 
-        if (darkExtensionPort == null) {
-            ensureDarkModeExtension(runtime, isDarkMode) { port ->
-                darkExtensionPort = port
-                pushDarkModeToExtension()
-            }
-        } else {
+        ensureDarkModeExtension(this, runtime, isDarkMode) { port ->
+            darkExtensionPort = port
             pushDarkModeToExtension()
         }
 
@@ -1517,6 +1554,10 @@ class MainActivity : AppCompatActivity() {
         downloads.values.forEach { it.pauseFlag.set(true) }
         downloadExecutor.shutdownNow()
         closeCurrentSession()
+        if (activePortOwner?.get() === this) {
+            activePortOwner = null
+        }
+        darkExtensionPort = null
         super.onDestroy()
     }
 }
