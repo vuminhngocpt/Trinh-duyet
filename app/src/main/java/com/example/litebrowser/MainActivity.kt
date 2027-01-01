@@ -56,6 +56,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -130,6 +131,7 @@ class MainActivity : AppCompatActivity() {
     private var session: GeckoSession? = null
     private var pendingSurfaceRecovery = false
     private var tabsDialog: AlertDialog? = null
+    private var exitDialog: AlertDialog? = null
 
     private val tabs = mutableListOf<BrowserTab>()
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
@@ -211,6 +213,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_LAST_URL = "last_url"
         private const val REQUEST_STORAGE_PERMISSION = 1001
+        private const val EXIT_RED_COLOR = "#FF5252"
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -1706,6 +1709,47 @@ class MainActivity : AppCompatActivity() {
         updateTabButtonBadge()
     }
 
+    private fun confirmExitApp() {
+        exitDialog?.dismiss()
+
+        val activeDownloads = synchronized(downloads) {
+            downloads.values.count { it.state == DownloadState.RUNNING }
+        }
+        val message = if (activeDownloads > 0) {
+            "Đang có $activeDownloads tệp tải xuống. Bạn có chắc muốn thoát ứng dụng không?"
+        } else {
+            "Bạn có chắc muốn thoát Lite Browser không?"
+        }
+
+        val redColor = Color.parseColor(EXIT_RED_COLOR)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Thoát ứng dụng")
+            .setMessage(message)
+            .setNegativeButton("Ở lại", null)
+            .setPositiveButton("Thoát") { _, _ ->
+                val current = currentTabOrNull()
+                captureCurrentTabSnapshot(current)
+                current?.url?.takeIf { it.isNotBlank() && it != "about:blank" }?.let {
+                    prefs.edit().putString(KEY_LAST_URL, it).apply()
+                }
+                stopDownloadPolling()
+                downloads.values.forEach { it.pauseFlag.set(true) }
+                downloadExecutor.shutdownNow()
+                closeAllSessions()
+                finishAffinity()
+            }
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(redColor)
+        }
+        dialog.setOnDismissListener {
+            if (exitDialog === dialog) exitDialog = null
+        }
+        exitDialog = dialog
+        dialog.show()
+    }
+
     private fun showPopupMenu(anchor: View) {
         val tab = currentTab()
         val dp = resources.displayMetrics.density
@@ -1722,7 +1766,8 @@ class MainActivity : AppCompatActivity() {
             8 to if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính",
             9 to "Chế độ đọc sách",
             10 to if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
-            11 to "Tải lại trang chủ"
+            11 to "Tải lại trang chủ",
+            12 to "Thoát ứng dụng"
         )
 
         val cornerRadius = px(18f).toFloat()
@@ -1743,13 +1788,19 @@ class MainActivity : AppCompatActivity() {
 
         val popupWidth = (resources.displayMetrics.widthPixels * 0.68f).toInt()
         val animatedRows = mutableListOf<Pair<View, GradientDrawable>>()
+        val exitRedColor = Color.parseColor(EXIT_RED_COLOR)
 
         items.forEachIndexed { index, (id, label) ->
+            val isExitItem = id == 12
             val itemBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 this.cornerRadius = px(14f).toFloat()
                 setColor(Color.parseColor("#24262A"))
-                setStroke(px(1f), Color.argb(40, 154, 160, 166))
+                setStroke(
+                    px(1f),
+                    if (isExitItem) Color.argb(140, 255, 82, 82)
+                    else Color.argb(40, 154, 160, 166)
+                )
             }
 
             val row = TextView(this).apply {
@@ -1757,12 +1808,23 @@ class MainActivity : AppCompatActivity() {
                 textSize = 14f
                 minHeight = px(44f)
                 gravity = Gravity.CENTER_VERTICAL
-                setTextColor(Color.parseColor("#E8EAED"))
+                setTextColor(if (isExitItem) exitRedColor else Color.parseColor("#E8EAED"))
                 setPadding(px(14f), px(10f), px(14f), px(10f))
                 background = itemBg
                 translationX = -px(24f).toFloat()
                 outlineProvider = ViewOutlineProvider.BACKGROUND
                 clipToOutline = true
+                if (isExitItem) {
+                    val exitIconRes = resources.getIdentifier("ic_exit", "drawable", packageName)
+                        .takeIf { it != 0 } ?: android.R.drawable.ic_lock_power_off
+                    ContextCompat.getDrawable(this@MainActivity, exitIconRes)?.mutate()?.let { raw ->
+                        val wrapped = DrawableCompat.wrap(raw).mutate()
+                        DrawableCompat.setTint(wrapped, exitRedColor)
+                        wrapped.setBounds(0, 0, px(18f), px(18f))
+                        compoundDrawablePadding = px(10f)
+                        setCompoundDrawables(wrapped, null, null, null)
+                    }
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1858,6 +1920,7 @@ class MainActivity : AppCompatActivity() {
                         tab.hasLoadedOnce = true
                         session?.loadUri(HOME_URL)
                     }
+                    12 -> confirmExitApp()
                 }
             }
         }
@@ -1872,6 +1935,7 @@ class MainActivity : AppCompatActivity() {
         popup.showAtLocation(rootLayout, Gravity.NO_GRAVITY, xPos, yPos)
 
         animatedRows.forEachIndexed { i, (row, bg) ->
+            val isExitItem = row.tag == 12
             val startDelay = i * 24L
             row.animate()
                 .translationX(0f)
@@ -1884,8 +1948,13 @@ class MainActivity : AppCompatActivity() {
                 duration = 240L
                 addUpdateListener { anim ->
                     val t = anim.animatedValue as Float
-                    val alpha = (40 + (200 * t)).toInt().coerceIn(0, 255)
-                    bg.setStroke(px(1f).coerceAtLeast(1), Color.argb(alpha, 154, 160, 166))
+                    if (isExitItem) {
+                        val alpha = (140 + (115 * t)).toInt().coerceIn(0, 255)
+                        bg.setStroke(px(1f).coerceAtLeast(1), Color.argb(alpha, 255, 82, 82))
+                    } else {
+                        val alpha = (40 + (200 * t)).toInt().coerceIn(0, 255)
+                        bg.setStroke(px(1f).coerceAtLeast(1), Color.argb(alpha, 154, 160, 166))
+                    }
                 }
                 start()
             }
@@ -1913,6 +1982,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        exitDialog?.dismiss()
+        exitDialog = null
         tabsDialog?.dismiss()
         tabsDialog = null
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
