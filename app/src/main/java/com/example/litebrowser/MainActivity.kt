@@ -3,6 +3,7 @@ package com.example.litebrowser
 import android.Manifest
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -82,7 +83,8 @@ class MainActivity : AppCompatActivity() {
         val id: Long,
         var url: String = HOME_URL,
         var title: String = "Tab mới",
-        var isDesktopMode: Boolean = false
+        var isDesktopMode: Boolean = false,
+        var lastUsedAt: Long = SystemClock.elapsedRealtime()
     )
 
     private data class DownloadItem(
@@ -119,6 +121,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingSurfaceRecovery = false
 
     private val tabs = mutableListOf<BrowserTab>()
+    private val sessionCache = LinkedHashMap<Long, GeckoSession>()
     private var activeTabIndex = 0
     private var nextTabId = 1L
 
@@ -171,6 +174,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_LAST_URL = "last_url"
         private const val REQUEST_STORAGE_PERMISSION = 1001
+        private const val MAX_BACKGROUND_SESSIONS = 4
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -250,6 +254,20 @@ class MainActivity : AppCompatActivity() {
             ?: HOME_URL
         tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
         switchToTab(0)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimBackgroundSessions(keepCount = 1)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> trimBackgroundSessions(keepCount = 1)
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> trimBackgroundSessions(keepCount = 2)
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -492,29 +510,95 @@ class MainActivity : AppCompatActivity() {
         if (index !in tabs.indices) return
         activeTabIndex = index
         val tab = currentTab()
+        tab.lastUsedAt = SystemClock.elapsedRealtime()
 
         resetChromeBarsImmediate()
         etUrl.setText(tab.url)
         canGoBack = false
         canGoForward = false
 
-        closeCurrentSession()
-        val newSession = createGeckoSession(tab.isDesktopMode)
-        session = newSession
-        newSession.open(getRuntime(this))
-        geckoView.setSession(newSession)
-        newSession.loadUri(tab.url)
+        val runtime = getRuntime(this)
+        val existing = sessionCache[tab.id]
+        val targetSession: GeckoSession
+        val isFreshSession: Boolean
+
+        if (existing != null) {
+            targetSession = existing
+            if (!targetSession.isOpen) {
+                targetSession.open(runtime)
+            }
+            isFreshSession = false
+        } else {
+            targetSession = createGeckoSession(tab.isDesktopMode)
+            targetSession.open(runtime)
+            sessionCache[tab.id] = targetSession
+            isFreshSession = true
+        }
+
+        // Đưa tab hiện tại lên cuối LRU để giữ chạy nền ưu tiên
+        sessionCache.remove(tab.id)
+        sessionCache[tab.id] = targetSession
+
+        session = targetSession
+        try {
+            geckoView.releaseSession()
+        } catch (_: Exception) {
+        }
+        geckoView.setSession(targetSession)
+
+        if (isFreshSession) {
+            targetSession.loadUri(tab.url)
+        }
+
+        trimBackgroundSessions(keepCount = MAX_BACKGROUND_SESSIONS)
         updateTabButtonBadge()
     }
 
+    private fun trimBackgroundSessions(keepCount: Int) {
+        val activeId = tabs.getOrNull(activeTabIndex)?.id
+        val maxEntries = keepCount.coerceAtLeast(1)
+        if (sessionCache.size <= maxEntries) return
+
+        val lruOrder = tabs.sortedBy { it.lastUsedAt }.map { it.id }
+        val candidates = lruOrder.filter { it != activeId && sessionCache.containsKey(it) }.toMutableList()
+
+        for (key in sessionCache.keys) {
+            if (key != activeId && !candidates.contains(key)) {
+                candidates.add(0, key)
+            }
+        }
+
+        for (tabId in candidates) {
+            if (sessionCache.size <= maxEntries) break
+            val oldSession = sessionCache.remove(tabId) ?: continue
+            try {
+                oldSession.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun createNewTab(url: String = HOME_URL) {
-        tabs.add(BrowserTab(id = nextTabId++, url = url, title = "Tab mới"))
+        tabs.add(
+            BrowserTab(
+                id = nextTabId++,
+                url = url,
+                title = "Tab mới",
+                lastUsedAt = SystemClock.elapsedRealtime()
+            )
+        )
         switchToTab(tabs.lastIndex)
     }
 
     private fun closeTab(index: Int) {
         if (index !in tabs.indices) return
-        tabs.removeAt(index)
+        val removed = tabs.removeAt(index)
+        sessionCache.remove(removed.id)?.let {
+            try {
+                it.close()
+            } catch (_: Exception) {
+            }
+        }
 
         if (tabs.isEmpty()) {
             tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
@@ -532,31 +616,39 @@ class MainActivity : AppCompatActivity() {
 
     private fun showTabsDialog() {
         val labels = tabs.mapIndexed { idx, tab ->
-            val prefix = if (idx == activeTabIndex) "[Đang mở] " else ""
-            val shortTitle = tab.title.take(36)
+            val prefix = when {
+                idx == activeTabIndex -> "[Đang mở] "
+                sessionCache.containsKey(tab.id) -> "[Chạy nền] "
+                else -> "[Ngủ RAM] "
+            }
+            val shortTitle = tab.title.take(34)
             "$prefix${idx + 1}. $shortTitle\n${tab.url}"
         }.toTypedArray()
 
         AlertDialog.Builder(this)
-            .setTitle("Tabs (${tabs.size})")
+            .setTitle("Tabs (${tabs.size}) • Nền: ${sessionCache.size}")
             .setItems(labels) { _, which -> switchToTab(which) }
             .setPositiveButton("Tab mới") { _, _ -> createNewTab(HOME_URL) }
-            .setNeutralButton("Xóa tab này") { _, _ -> closeTab(activeTabIndex) }
+            .setNeutralButton("Giải phóng nền") { _, _ ->
+                trimBackgroundSessions(keepCount = 1)
+                Toast.makeText(this, "Đã giải phóng tab nền ít dùng.", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("Đóng", null)
             .show()
     }
 
-    private fun closeCurrentSession() {
+    private fun closeAllSessions() {
         try {
             geckoView.releaseSession()
         } catch (_: Exception) {
         }
-        session?.let {
+        sessionCache.values.forEach {
             try {
                 it.close()
             } catch (_: Exception) {
             }
         }
+        sessionCache.clear()
         session = null
     }
 
@@ -1094,20 +1186,27 @@ class MainActivity : AppCompatActivity() {
                     hasUserGesture: Boolean
                 ) {
                     if (url.isNullOrBlank() || url == "about:blank") return
-                    val tab = currentTab()
+                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTab()
                     tab.url = url
-                    if (!etUrl.hasFocus()) {
+                    tab.lastUsedAt = SystemClock.elapsedRealtime()
+                    if (session === this@MainActivity.session && !etUrl.hasFocus()) {
                         etUrl.setText(url)
                     }
-                    prefs.edit().putString(KEY_LAST_URL, url).apply()
+                    if (tab.id == currentTab().id) {
+                        prefs.edit().putString(KEY_LAST_URL, url).apply()
+                    }
                 }
 
                 override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                    this@MainActivity.canGoBack = canGoBack
+                    if (session === this@MainActivity.session) {
+                        this@MainActivity.canGoBack = canGoBack
+                    }
                 }
 
                 override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                    this@MainActivity.canGoForward = canGoForward
+                    if (session === this@MainActivity.session) {
+                        this@MainActivity.canGoForward = canGoForward
+                    }
                 }
 
                 override fun onLoadRequest(
@@ -1144,29 +1243,37 @@ class MainActivity : AppCompatActivity() {
             progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
                     if (url == "about:blank") return
-                    currentTab().url = url
-                    if (!etUrl.hasFocus()) {
-                        etUrl.setText(url)
+                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTab()
+                    tab.url = url
+                    if (session === this@MainActivity.session) {
+                        if (!etUrl.hasFocus()) {
+                            etUrl.setText(url)
+                        }
+                        progressBar.progress = 0
+                        progressBar.visibility = View.VISIBLE
                     }
-                    progressBar.progress = 0
-                    progressBar.visibility = View.VISIBLE
                 }
 
                 override fun onPageStop(session: GeckoSession, success: Boolean) {
-                    progressBar.visibility = View.GONE
+                    if (session === this@MainActivity.session) {
+                        progressBar.visibility = View.GONE
+                    }
                 }
 
                 override fun onProgressChange(session: GeckoSession, progress: Int) {
-                    progressBar.progress = progress
-                    if (progress >= 100) {
-                        progressBar.visibility = View.GONE
+                    if (session === this@MainActivity.session) {
+                        progressBar.progress = progress
+                        if (progress >= 100) {
+                            progressBar.visibility = View.GONE
+                        }
                     }
                 }
             }
 
             contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onTitleChange(session: GeckoSession, title: String?) {
-                    currentTab().title = title?.takeIf { it.isNotBlank() } ?: "Tab mới"
+                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTab()
+                    tab.title = title?.takeIf { it.isNotBlank() } ?: "Tab mới"
                 }
 
                 override fun onExternalResponse(
@@ -1440,6 +1547,9 @@ class MainActivity : AppCompatActivity() {
                     7 -> translateCurrentPage()
                     8 -> {
                         tab.isDesktopMode = !tab.isDesktopMode
+                        sessionCache.remove(tab.id)?.let {
+                            try { it.close() } catch (_: Exception) {}
+                        }
                         switchToTab(activeTabIndex)
                     }
                     9 -> openReaderMode()
@@ -1507,7 +1617,7 @@ class MainActivity : AppCompatActivity() {
         stopDownloadPolling()
         downloads.values.forEach { it.pauseFlag.set(true) }
         downloadExecutor.shutdownNow()
-        closeCurrentSession()
+        closeAllSessions()
         super.onDestroy()
     }
 }
