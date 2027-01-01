@@ -1,0 +1,4 @@
+<style name="BrowserPopupMenuAnim">
+    <item name="android:windowEnterAnimation">@anim/menu_slide_in_ltr</item>
+    <item name="android:windowExitAnimation">@android:anim/fade_out</item>
+</style>
