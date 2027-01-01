@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var themedIcons: List<ImageButton>
     private var session: GeckoSession? = null
     private var pendingSurfaceRecovery = false
+    private var tabsDialog: AlertDialog? = null
 
     private val tabs = mutableListOf<BrowserTab>()
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
@@ -181,7 +182,7 @@ class MainActivity : AppCompatActivity() {
 
     private val surfaceRecoveryRunnable = Runnable {
         val current = session ?: return@Runnable
-        val tab = currentTab()
+        val tab = currentTabOrNull() ?: return@Runnable
         val savedUrl = prefs.getString(KEY_LAST_URL, tab.url).orEmpty()
         if (savedUrl.startsWith("http") &&
             (etUrl.text.toString() == "about:blank" || tab.url == "about:blank")
@@ -205,7 +206,7 @@ class MainActivity : AppCompatActivity() {
     private var lastBarToggleTime = 0L
 
     companion object {
-        private const val HOME_URL = "https://www.google.com"
+        const val HOME_URL = "https://www.google.com"
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_LAST_URL = "last_url"
@@ -508,7 +509,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         resetChromeBarsImmediate()
         val runtime = getRuntime(this)
-        val tab = currentTab()
+        val tab = currentTabOrNull() ?: run {
+            tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
+            switchToTab(0)
+            return
+        }
 
         showSnapshotOverlay(tab.id)
 
@@ -703,6 +708,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun currentTabOrNull(): BrowserTab? = tabs.getOrNull(activeTabIndex)
+
     private fun currentTab(): BrowserTab = tabs[activeTabIndex]
 
     private fun switchToTab(index: Int) {
@@ -835,26 +842,86 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTabsDialog() {
-        val labels = tabs.mapIndexed { idx, tab ->
-            val prefix = when {
-                idx == activeTabIndex -> "[Đang mở] "
-                sessionCache.containsKey(tab.id) -> "[Chạy nền] "
-                else -> "[Ngủ RAM] "
-            }
-            val shortTitle = tab.title.take(34)
-            "$prefix${idx + 1}. $shortTitle\n${tab.url}"
-        }.toTypedArray()
+        tabsDialog?.dismiss()
 
-        AlertDialog.Builder(this)
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+
+        val scroll = ScrollView(this)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(14), px(10), px(14), px(8))
+        }
+        scroll.addView(container)
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Tabs (${tabs.size}) • Nền: ${sessionCache.size}")
-            .setItems(labels) { _, which -> switchToTab(which) }
+            .setView(scroll)
             .setPositiveButton("Tab mới") { _, _ -> createNewTab(HOME_URL) }
             .setNeutralButton("Giải phóng nền") { _, _ ->
                 trimBackgroundSessions(keepCount = 1)
                 Toast.makeText(this, "Đã giải phóng tab nền ít dùng.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Đóng", null)
-            .show()
+            .create()
+
+        tabs.forEachIndexed { idx, tab ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(10), px(8), px(4), px(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx < tabs.lastIndex) bottomMargin = px(6)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    switchToTab(idx)
+                }
+            }
+
+            val status = when {
+                idx == activeTabIndex -> "[Đang mở]"
+                sessionCache.containsKey(tab.id) -> "[Chạy nền]"
+                else -> "[Ngủ RAM]"
+            }
+
+            val info = TextView(this).apply {
+                text = "$status ${idx + 1}. ${tab.title.take(34)}\n${tab.url}"
+                textSize = 13f
+                maxLines = 3
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val btnCloseTab = TextView(this).apply {
+                text = "✕"
+                textSize = 16f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minWidth = px(40)
+                setPadding(px(10), px(6), px(10), px(6))
+                contentDescription = "Đóng tab ${idx + 1}"
+                setOnClickListener {
+                    dialog.dismiss()
+                    closeTab(idx)
+                    if (tabs.size > 1 || tabs.firstOrNull()?.url != HOME_URL) {
+                        showTabsDialog()
+                    }
+                }
+            }
+
+            row.addView(info)
+            row.addView(btnCloseTab)
+            container.addView(row)
+        }
+
+        dialog.setOnDismissListener {
+            if (tabsDialog === dialog) tabsDialog = null
+        }
+        tabsDialog = dialog
+        dialog.show()
     }
 
     private fun closeAllSessions() {
@@ -1409,13 +1476,13 @@ class MainActivity : AppCompatActivity() {
                     hasUserGesture: Boolean
                 ) {
                     if (url.isNullOrBlank() || url == "about:blank") return
-                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTab()
+                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTabOrNull() ?: return
                     tab.url = url
                     tab.lastUsedAt = SystemClock.elapsedRealtime()
                     if (session === this@MainActivity.session && !etUrl.hasFocus()) {
                         etUrl.setText(url)
                     }
-                    if (tab.id == currentTab().id) {
+                    if (tab.id == currentTabOrNull()?.id) {
                         prefs.edit().putString(KEY_LAST_URL, url).apply()
                     }
                 }
@@ -1466,7 +1533,7 @@ class MainActivity : AppCompatActivity() {
             progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onPageStart(session: GeckoSession, url: String) {
                     if (url == "about:blank") return
-                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTab()
+                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTabOrNull() ?: return
                     tab.url = url
                     if (session === this@MainActivity.session) {
                         if (!etUrl.hasFocus()) {
@@ -1502,7 +1569,7 @@ class MainActivity : AppCompatActivity() {
 
             contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onTitleChange(session: GeckoSession, title: String?) {
-                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTab()
+                    val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTabOrNull() ?: return
                     tab.title = title?.takeIf { it.isNotBlank() } ?: "Tab mới"
                 }
 
@@ -1616,10 +1683,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dialog.show()
-    }
-
-    private fun openDownloads() {
-        showDownloadsTabDialog()
     }
 
     private fun applyDefaultChromeStyle() {
@@ -1850,6 +1913,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        tabsDialog?.dismiss()
+        tabsDialog = null
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         uiHandler.removeCallbacks(hideSnapshotRunnable)
         stopDownloadPolling()
