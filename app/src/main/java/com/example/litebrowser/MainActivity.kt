@@ -30,6 +30,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
@@ -138,15 +139,8 @@ class MainActivity : AppCompatActivity() {
 
     private val tabs = mutableListOf<BrowserTab>()
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
-    private val snapshotMemoryCache = object : LinkedHashMap<Long, Bitmap>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Bitmap>?): Boolean {
-            val shouldRemove = size > 3
-            if (shouldRemove && eldest != null && !eldest.value.isRecycled) {
-                eldest.value.recycle()
-            }
-            return shouldRemove
-        }
-    }
+    private var activeSnapshotTabId: Long? = null
+    private var activeSnapshotBitmap: Bitmap? = null
 
     private var activeTabIndex = 0
     private var nextTabId = 1L
@@ -166,6 +160,10 @@ class MainActivity : AppCompatActivity() {
             ivTabSnapshot.visibility = View.GONE
             ivTabSnapshot.alpha = 1f
         }
+    }
+
+    private val preloadBackgroundRunnable = Runnable {
+        preloadBackgroundTabs()
     }
 
     private val downloadPollRunnable = object : Runnable {
@@ -281,9 +279,14 @@ class MainActivity : AppCompatActivity() {
 
         btnTabs.setOnClickListener { showTabsDialog() }
         btnReload.setOnClickListener {
-            val tab = currentTabOrNull()
-            if (tab != null) showSnapshotOverlay(tab.id)
-            session?.reload()
+            val tab = currentTabOrNull() ?: return@setOnClickListener
+            showSnapshotOverlay(tab.id)
+            try {
+                session?.stop()
+                session?.loadUri(tab.url)
+            } catch (_: Exception) {
+                recoverAfterMultitask(fromStop = true)
+            }
         }
         btnBack.setOnClickListener { if (canGoBack) session?.goBack() }
         btnForward.setOnClickListener { if (canGoForward) session?.goForward() }
@@ -373,8 +376,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun clearActiveSnapshotCache(tabId: Long? = null) {
+        if (tabId == null || activeSnapshotTabId == tabId) {
+            if (::ivTabSnapshot.isInitialized && ivTabSnapshot.drawable === activeSnapshotBitmap) {
+                ivTabSnapshot.setImageDrawable(null)
+            }
+            activeSnapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
+            activeSnapshotBitmap = null
+            activeSnapshotTabId = null
+        }
+    }
+
     private fun deleteTabStorage(tabId: Long) {
-        snapshotMemoryCache.remove(tabId)?.let { if (!it.isRecycled) it.recycle() }
+        clearActiveSnapshotCache(tabId)
         val snap = snapshotFile(tabId)
         if (snap.exists()) snap.delete()
         saveTabsToDisk()
@@ -429,10 +443,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun captureCurrentTabSnapshot(tab: BrowserTab?) {
         if (tab == null || !::geckoView.isInitialized || geckoView.width <= 0 || geckoView.height <= 0) return
+
+        val surfaceView = findSurfaceView(geckoView)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            surfaceView != null && surfaceView.holder.surface.isValid &&
+            surfaceView.width > 0 && surfaceView.height > 0
+        ) {
+            val w = (surfaceView.width / 2).coerceAtLeast(1)
+            val h = (surfaceView.height / 2).coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+            try {
+                PixelCopy.request(surfaceView, bmp, { result ->
+                    if (result == PixelCopy.SUCCESS) {
+                        saveSnapshot(tab.id, bmp)
+                    } else if (!bmp.isRecycled) {
+                        bmp.recycle()
+                    }
+                }, uiHandler)
+                return
+            } catch (_: Exception) {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+
         try {
-            val targetW = (geckoView.width / 2).coerceAtLeast(1)
-            val targetH = (geckoView.height / 2).coerceAtLeast(1)
-            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+            val w = (geckoView.width / 2).coerceAtLeast(1)
+            val h = (geckoView.height / 2).coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
             val canvas = Canvas(bmp)
             canvas.scale(0.5f, 0.5f)
             geckoView.draw(canvas)
@@ -442,28 +479,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveSnapshot(tabId: Long, bitmap: Bitmap) {
-        snapshotMemoryCache[tabId]?.let { old ->
-            if (old !== bitmap && !old.isRecycled) old.recycle()
-        }
-        snapshotMemoryCache[tabId] = bitmap
         val outFile = snapshotFile(tabId)
         downloadExecutor.execute {
             try {
                 FileOutputStream(outFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
                 }
             } catch (_: Exception) {
+            } finally {
+                uiHandler.post {
+                    if (activeSnapshotTabId == tabId && activeSnapshotBitmap !== bitmap) {
+                        activeSnapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
+                        activeSnapshotBitmap = bitmap
+                    } else if (activeSnapshotBitmap !== bitmap && !bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
             }
         }
     }
 
     private fun loadSnapshot(tabId: Long): Bitmap? {
-        snapshotMemoryCache[tabId]?.let { if (!it.isRecycled) return it }
+        if (activeSnapshotTabId == tabId) {
+            activeSnapshotBitmap?.let { if (!it.isRecycled) return it }
+        }
         val file = snapshotFile(tabId)
         if (!file.exists()) return null
         return try {
-            BitmapFactory.decodeFile(file.absolutePath)?.also {
-                snapshotMemoryCache[tabId] = it
+            BitmapFactory.decodeFile(file.absolutePath)?.also { decoded ->
+                clearActiveSnapshotCache()
+                activeSnapshotTabId = tabId
+                activeSnapshotBitmap = decoded
             }
         } catch (_: Exception) {
             null
@@ -498,19 +544,23 @@ class MainActivity : AppCompatActivity() {
     @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
+        uiHandler.removeCallbacks(preloadBackgroundRunnable)
         saveTabsToDisk()
         trimBackgroundSessions(keepCount = 1)
+        clearActiveSnapshotCache()
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
+                uiHandler.removeCallbacks(preloadBackgroundRunnable)
                 saveTabsToDisk()
                 trimBackgroundSessions(keepCount = 1)
-                snapshotMemoryCache.clear()
+                clearActiveSnapshotCache()
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                uiHandler.removeCallbacks(preloadBackgroundRunnable)
                 saveTabsToDisk()
                 trimBackgroundSessions(keepCount = 1)
             }
@@ -557,6 +607,7 @@ class MainActivity : AppCompatActivity() {
         activePopup?.dismiss()
         activePopup = null
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
+        uiHandler.removeCallbacks(preloadBackgroundRunnable)
         val tab = tabs.getOrNull(activeTabIndex)
         captureCurrentTabSnapshot(tab)
         saveTabsToDisk()
@@ -609,12 +660,49 @@ class MainActivity : AppCompatActivity() {
         resetChromeBarsImmediate()
         themedIcons.forEach { it.isEnabled = true }
 
+        val tab = currentTabOrNull() ?: return
         val runtime = getRuntime(this)
+
+        if (fromStop) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastResumeRecoveryAt < 1000L) return
+            lastResumeRecoveryAt = now
+
+            val old = sessionCache.remove(tab.id) ?: session
+            try {
+                geckoView.releaseSession()
+            } catch (_: Exception) {
+            }
+            try {
+                old?.setActive(false)
+                old?.close()
+            } catch (_: Exception) {
+            }
+
+            val freshSession = createGeckoSession(tab.isDesktopMode)
+            freshSession.open(runtime)
+            sessionCache[tab.id] = freshSession
+            session = freshSession
+            freshSession.setActive(true)
+            geckoView.setSession(freshSession)
+
+            val targetUrl = prefs.getString(KEY_LAST_URL, tab.url)
+                ?.takeIf { it.startsWith("http") } ?: tab.url
+            tab.url = targetUrl
+            tab.hasLoadedOnce = true
+            etUrl.setText(targetUrl)
+
+            showSnapshotOverlay(tab.id)
+            freshSession.loadUri(targetUrl)
+            scheduleHideSnapshot(2500L)
+            scheduleBackgroundPreload(1400L)
+            return
+        }
+
         val current = session ?: run {
             switchToTab(activeTabIndex)
             return
         }
-
         try {
             if (!current.isOpen) {
                 current.open(runtime)
@@ -639,13 +727,53 @@ class MainActivity : AppCompatActivity() {
             }
             scheduleHideSnapshot(500L)
         }
+        scheduleBackgroundPreload(1200L)
+    }
 
-        val now = SystemClock.elapsedRealtime()
-        if (fromStop && now - lastResumeRecoveryAt > 1500L) {
-            lastResumeRecoveryAt = now
-            uiHandler.removeCallbacks(surfaceRecoveryRunnable)
-            uiHandler.postDelayed(surfaceRecoveryRunnable, 1200L)
+    private fun scheduleBackgroundPreload(delayMs: Long = 1000L) {
+        uiHandler.removeCallbacks(preloadBackgroundRunnable)
+        uiHandler.postDelayed(preloadBackgroundRunnable, delayMs)
+    }
+
+    private fun preloadBackgroundTabs() {
+        if (isFinishing || isDestroyed) return
+        val maxKeep = maxBackgroundSessionsForDevice()
+        if (maxKeep <= 1) return
+
+        val activeTab = currentTabOrNull() ?: return
+        val runtime = getRuntime(this)
+        val candidates = tabs
+            .filter { it.id != activeTab.id && it.url.startsWith("http") }
+            .sortedByDescending { it.lastUsedAt }
+
+        for (bgTab in candidates) {
+            if (sessionCache.size >= maxKeep) break
+            val existing = sessionCache[bgTab.id]
+            if (existing != null) {
+                if (!existing.isOpen) {
+                    try {
+                        existing.open(runtime)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                }
+                existing.setActive(false)
+                continue
+            }
+
+            try {
+                val bgSession = createGeckoSession(bgTab.isDesktopMode)
+                bgSession.open(runtime)
+                bgSession.setActive(false)
+                sessionCache[bgTab.id] = bgSession
+                if (!bgTab.hasLoadedOnce) {
+                    bgTab.hasLoadedOnce = true
+                    bgSession.loadUri(bgTab.url)
+                }
+            } catch (_: Exception) {
+            }
         }
+        trimBackgroundSessions(keepCount = maxKeep)
     }
 
     private fun setChromeBarsVisible(visible: Boolean) {
@@ -870,6 +998,7 @@ class MainActivity : AppCompatActivity() {
 
         saveTabsToDisk()
         trimBackgroundSessions(keepCount = maxBackgroundSessionsForDevice())
+        scheduleBackgroundPreload(1200L)
         updateTabButtonBadge()
     }
 
@@ -951,7 +1080,7 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(container)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Tabs (${tabs.size}) • Nền: ${sessionCache.size}")
+            .setTitle("Tabs (${tabs.size}) • Nền: ${sessionCache.size}/${maxBackgroundSessionsForDevice()}")
             .setView(scroll)
             .setPositiveButton("Tab mới") { _, _ -> createNewTab(HOME_URL) }
             .setNeutralButton("Giải phóng nền") { _, _ ->
@@ -1033,8 +1162,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sessionCache.clear()
-        snapshotMemoryCache.values.forEach { if (!it.isRecycled) it.recycle() }
-        snapshotMemoryCache.clear()
+        clearActiveSnapshotCache()
         session = null
     }
 
@@ -2095,6 +2223,7 @@ class MainActivity : AppCompatActivity() {
         tabsDialog = null
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         uiHandler.removeCallbacks(hideSnapshotRunnable)
+        uiHandler.removeCallbacks(preloadBackgroundRunnable)
         stopDownloadPolling()
         downloads.values.forEach { it.pauseFlag.set(true) }
         downloadExecutor.shutdownNow()
