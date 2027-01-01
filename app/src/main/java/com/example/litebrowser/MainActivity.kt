@@ -1340,45 +1340,7 @@ class MainActivity : AppCompatActivity() {
             clipToOutline = true
         }
 
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            background = containerBg
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-            clipToOutline = true
-            addView(container)
-        }
-
-        val popupWidth = (resources.displayMetrics.widthPixels * 0.66f).toInt()
-
-        val rootLoc = IntArray(2)
-        val bottomLoc = IntArray(2)
-        rootLayout.getLocationInWindow(rootLoc)
-        val bottomTop = if (!isFullscreen && bottomBar.visibility == View.VISIBLE) {
-            bottomBar.getLocationInWindow(bottomLoc)
-            bottomLoc[1]
-        } else {
-            rootLoc[1] + rootLayout.height
-        }
-
-        val topLimit = rootLoc[1] + topBar.height + px(12f)
-        val maxAvailableHeight = (bottomTop - topLimit - px(10f)).coerceAtLeast(px(180f))
-
-        val widthSpec = View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY)
-        val heightSpec = View.MeasureSpec.makeMeasureSpec(maxAvailableHeight, View.MeasureSpec.AT_MOST)
-        scroll.measure(widthSpec, heightSpec)
-        val popupHeight = scroll.measuredHeight.coerceAtMost(maxAvailableHeight)
-
-        val animStyleRes = resources.getIdentifier("BrowserPopupMenuAnim", "style", packageName)
-        val popup = PopupWindow(scroll, popupWidth, popupHeight, true).apply {
-            if (animStyleRes != 0) {
-                animationStyle = animStyleRes
-            }
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            isClippingEnabled = true
-            elevation = px(10f).toFloat()
-        }
-
+        val popupWidth = (resources.displayMetrics.widthPixels * 0.68f).toInt()
         val animatedRows = mutableListOf<Pair<View, GradientDrawable>>()
 
         items.forEachIndexed { index, (id, label) ->
@@ -1386,17 +1348,18 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.RECTANGLE
                 this.cornerRadius = px(14f).toFloat()
                 setColor(Color.parseColor("#24262A"))
-                setStroke(px(0.5f), Color.argb(20, 154, 160, 166))
+                setStroke(px(1f), Color.argb(40, 154, 160, 166))
             }
 
             val row = TextView(this).apply {
                 text = label
                 textSize = 14f
+                minHeight = px(44f)
+                gravity = Gravity.CENTER_VERTICAL
                 setTextColor(Color.parseColor("#E8EAED"))
-                setPadding(px(14f), px(11f), px(14f), px(11f))
+                setPadding(px(14f), px(10f), px(14f), px(10f))
                 background = itemBg
-                alpha = 0f
-                translationX = -px(30f).toFloat()
+                translationX = -px(24f).toFloat()
                 outlineProvider = ViewOutlineProvider.BACKGROUND
                 clipToOutline = true
                 layoutParams = LinearLayout.LayoutParams(
@@ -1405,32 +1368,88 @@ class MainActivity : AppCompatActivity() {
                 ).apply {
                     if (index < items.lastIndex) bottomMargin = px(7f)
                 }
-                setOnClickListener {
-                    popup.dismiss()
-                    when (id) {
-                        1 -> createNewTab(HOME_URL)
-                        2 -> closeTab(activeTabIndex)
-                        3 -> enqueueDownload(tab.url)
-                        4 -> showDownloadsTabDialog()
-                        5 -> saveBookmark()
-                        6 -> showBookmarksDialog()
-                        7 -> translateCurrentPage()
-                        8 -> {
-                            tab.isDesktopMode = !tab.isDesktopMode
-                            switchToTab(activeTabIndex)
-                        }
-                        9 -> openReaderMode()
-                        10 -> setFullscreen(!isFullscreen)
-                        11 -> {
-                            tab.url = HOME_URL
-                            session?.loadUri(HOME_URL)
-                        }
-                    }
-                }
+                tag = id
             }
 
             container.addView(row)
             animatedRows.add(row to itemBg)
+        }
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            background = containerBg
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            addView(
+                container,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        val displayHeight = resources.displayMetrics.heightPixels
+        val rootLoc = IntArray(2)
+        val bottomLoc = IntArray(2)
+        rootLayout.getLocationInWindow(rootLoc)
+
+        val topBarHeight = topBar.height.takeIf { it > 0 } ?: px(56f)
+        val topLimit = rootLoc[1] + topBarHeight + px(12f)
+
+        val bottomTop = if (!isFullscreen && bottomBar.visibility == View.VISIBLE && bottomBar.height > 0) {
+            bottomBar.getLocationInWindow(bottomLoc)
+            bottomLoc[1].takeIf { it > topLimit + px(180f) } ?: (displayHeight - px(72f))
+        } else {
+            displayHeight - px(24f)
+        }
+
+        val maxAvailableHeight = (bottomTop - topLimit - px(8f))
+            .coerceAtLeast((displayHeight * 0.45f).toInt())
+
+        val innerWidthSpec = View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY)
+        val unspecifiedSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        container.measure(innerWidthSpec, unspecifiedSpec)
+
+        val minReasonableHeight = (items.size * px(46f)).coerceAtMost(maxAvailableHeight)
+        val popupHeight = container.measuredHeight
+            .coerceIn(minReasonableHeight.coerceAtLeast(px(220f)), maxAvailableHeight)
+
+        val animStyleRes = resources.getIdentifier("BrowserPopupMenuAnim", "style", packageName)
+        val popup = PopupWindow(scroll, popupWidth, popupHeight, true).apply {
+            if (animStyleRes != 0) {
+                animationStyle = animStyleRes
+            }
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isClippingEnabled = true
+            elevation = 0f
+        }
+
+        animatedRows.forEach { (row, _) ->
+            val id = row.tag as Int
+            row.setOnClickListener {
+                popup.dismiss()
+                when (id) {
+                    1 -> createNewTab(HOME_URL)
+                    2 -> closeTab(activeTabIndex)
+                    3 -> enqueueDownload(tab.url)
+                    4 -> showDownloadsTabDialog()
+                    5 -> saveBookmark()
+                    6 -> showBookmarksDialog()
+                    7 -> translateCurrentPage()
+                    8 -> {
+                        tab.isDesktopMode = !tab.isDesktopMode
+                        switchToTab(activeTabIndex)
+                    }
+                    9 -> openReaderMode()
+                    10 -> setFullscreen(!isFullscreen)
+                    11 -> {
+                        tab.url = HOME_URL
+                        session?.loadUri(HOME_URL)
+                    }
+                }
+            }
         }
 
         val anchorLoc = IntArray(2)
@@ -1443,22 +1462,20 @@ class MainActivity : AppCompatActivity() {
         popup.showAtLocation(rootLayout, Gravity.NO_GRAVITY, xPos, yPos)
 
         animatedRows.forEachIndexed { i, (row, bg) ->
-            val startDelay = i * 32L
+            val startDelay = i * 24L
             row.animate()
-                .alpha(1f)
                 .translationX(0f)
                 .setStartDelay(startDelay)
-                .setDuration(220L)
+                .setDuration(200L)
                 .start()
 
             ValueAnimator.ofFloat(0f, 1f).apply {
-                this.startDelay = startDelay + 40L
-                duration = 280L
+                this.startDelay = startDelay + 30L
+                duration = 240L
                 addUpdateListener { anim ->
                     val t = anim.animatedValue as Float
-                    val strokeWidth = (px(1f) + (px(1f) * t)).toInt().coerceAtLeast(1)
-                    val alpha = (20 + (220 * t)).toInt().coerceIn(0, 255)
-                    bg.setStroke(strokeWidth, Color.argb(alpha, 154, 160, 166))
+                    val alpha = (40 + (200 * t)).toInt().coerceIn(0, 255)
+                    bg.setStroke(px(1f).coerceAtLeast(1), Color.argb(alpha, 154, 160, 166))
                 }
                 start()
             }
