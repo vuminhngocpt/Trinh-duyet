@@ -161,14 +161,8 @@ class MainActivity : AppCompatActivity() {
     private val hideSnapshotRunnable = Runnable {
         if (::ivTabSnapshot.isInitialized) {
             ivTabSnapshot.animate().cancel()
-            ivTabSnapshot.animate()
-                .alpha(0f)
-                .setDuration(140L)
-                .withEndAction {
-                    ivTabSnapshot.visibility = View.GONE
-                    ivTabSnapshot.alpha = 1f
-                }
-                .start()
+            ivTabSnapshot.visibility = View.GONE
+            ivTabSnapshot.alpha = 1f
         }
     }
 
@@ -197,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        scheduleHideSnapshot(350L)
+        scheduleHideSnapshot(180L)
     }
 
     private var canGoBack = false
@@ -392,20 +386,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSnapshotOverlay(tabId: Long, fallbackColor: Int = Color.WHITE) {
         uiHandler.removeCallbacks(hideSnapshotRunnable)
-        val bmp = loadSnapshot(tabId)
+        val bmp = loadSnapshot(tabId) ?: return
         ivTabSnapshot.animate().cancel()
         ivTabSnapshot.alpha = 1f
-        if (bmp != null) {
-            ivTabSnapshot.setImageBitmap(bmp)
-            ivTabSnapshot.setBackgroundColor(Color.TRANSPARENT)
-        } else {
-            ivTabSnapshot.setImageDrawable(null)
-            ivTabSnapshot.setBackgroundColor(fallbackColor)
-        }
+        ivTabSnapshot.setImageBitmap(bmp)
+        ivTabSnapshot.setBackgroundColor(Color.TRANSPARENT)
         ivTabSnapshot.visibility = View.VISIBLE
     }
 
-    private fun scheduleHideSnapshot(delayMs: Long = 260L) {
+    private fun scheduleHideSnapshot(delayMs: Long = 220L) {
         uiHandler.removeCallbacks(hideSnapshotRunnable)
         uiHandler.postDelayed(hideSnapshotRunnable, delayMs)
     }
@@ -500,7 +489,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        showSnapshotOverlay(tab.id)
         val savedUrl = prefs.getString(KEY_LAST_URL, tab.url)
             ?.takeIf { it.startsWith("http") }
             ?: tab.url
@@ -508,34 +496,37 @@ class MainActivity : AppCompatActivity() {
             etUrl.setText(savedUrl)
         }
 
-        val shouldReload = pendingSurfaceRecovery
+        val fromStop = pendingSurfaceRecovery
         pendingSurfaceRecovery = false
-        recoverAfterMultitask(forceReloadIfBlank = shouldReload)
+        recoverAfterMultitask(fromStop = fromStop)
 
         ViewCompat.requestApplyInsets(rootLayout)
     }
 
-    private fun recoverAfterMultitask(forceReloadIfBlank: Boolean) {
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode)
+        uiHandler.postDelayed({ recoverAfterMultitask(fromStop = false) }, 180L)
+    }
+
+    private fun recoverAfterMultitask(fromStop: Boolean) {
         resetChromeBarsImmediate()
         themedIcons.forEach { it.isEnabled = true }
 
         val runtime = getRuntime(this)
-        val current = session
+        val current = session ?: run {
+            switchToTab(activeTabIndex)
+            return
+        }
 
-        if (current != null) {
-            try {
-                if (!current.isOpen) {
-                    current.open(runtime)
-                }
-                if (geckoView.session !== current) {
-                    geckoView.setSession(current)
-                }
-                current.setActive(true)
-            } catch (_: Exception) {
-                switchToTab(activeTabIndex)
-                return
+        try {
+            if (!current.isOpen) {
+                current.open(runtime)
             }
-        } else {
+            if (geckoView.session !== current) {
+                geckoView.setSession(current)
+            }
+            current.setActive(true)
+        } catch (_: Exception) {
             switchToTab(activeTabIndex)
             return
         }
@@ -544,15 +535,19 @@ class MainActivity : AppCompatActivity() {
             geckoView.visibility = View.VISIBLE
             geckoView.requestLayout()
             geckoView.invalidate()
-            findSurfaceView(geckoView)?.invalidate()
+            findSurfaceView(geckoView)?.let { sv ->
+                sv.visibility = View.VISIBLE
+                sv.requestLayout()
+                sv.invalidate()
+            }
             scheduleHideSnapshot(220L)
         }
 
         val now = SystemClock.elapsedRealtime()
-        if (forceReloadIfBlank && now - lastResumeRecoveryAt > 1000L) {
+        if (fromStop && now - lastResumeRecoveryAt > 1500L) {
             lastResumeRecoveryAt = now
             uiHandler.removeCallbacks(surfaceRecoveryRunnable)
-            uiHandler.postDelayed(surfaceRecoveryRunnable, 900L)
+            uiHandler.postDelayed(surfaceRecoveryRunnable, 1200L)
         }
     }
 
@@ -708,7 +703,7 @@ class MainActivity : AppCompatActivity() {
         if (isFullscreen) {
             setFullscreen(true)
         } else {
-            recoverAfterMultitask(forceReloadIfBlank = false)
+            recoverAfterMultitask(fromStop = false)
         }
     }
 
