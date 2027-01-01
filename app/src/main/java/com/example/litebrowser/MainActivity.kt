@@ -1691,7 +1691,7 @@ class MainActivity : AppCompatActivity() {
         rootLayout.setBackgroundColor(Color.parseColor("#FFFFFF"))
         geckoView.setBackgroundColor(Color.parseColor("#FFFFFF"))
         topBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
-        bottomBar.setBackgroundColor(Color.parseColor("#F8F9FA"))
+        bottomBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
         downloadStatusBar.setBackgroundColor(Color.parseColor("#E8EAED"))
         tvDownloadTitle.setTextColor(Color.parseColor("#202124"))
         tvDownloadMeta.setTextColor(Color.parseColor("#5F6368"))
