@@ -22,11 +22,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -1324,11 +1324,12 @@ class MainActivity : AppCompatActivity() {
             11 to "Tải lại trang chủ"
         )
 
+        val cornerRadius = px(18f).toFloat()
         val containerBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = px(18f).toFloat()
+            this.cornerRadius = cornerRadius
             setColor(Color.parseColor("#1B1D20"))
-            setStroke(px(1f), Color.parseColor("#34383E"))
+            setStroke(px(1f), Color.parseColor("#3C4043"))
         }
 
         val container = LinearLayout(this).apply {
@@ -1341,33 +1342,49 @@ class MainActivity : AppCompatActivity() {
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            background = containerBg
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
             addView(container)
         }
 
         val popupWidth = (resources.displayMetrics.widthPixels * 0.66f).toInt()
-        val maxPopupHeight = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+
+        val rootLoc = IntArray(2)
+        val bottomLoc = IntArray(2)
+        rootLayout.getLocationInWindow(rootLoc)
+        val bottomTop = if (!isFullscreen && bottomBar.visibility == View.VISIBLE) {
+            bottomBar.getLocationInWindow(bottomLoc)
+            bottomLoc[1]
+        } else {
+            rootLoc[1] + rootLayout.height
+        }
+
+        val topLimit = rootLoc[1] + topBar.height + px(12f)
+        val maxAvailableHeight = (bottomTop - topLimit - px(10f)).coerceAtLeast(px(180f))
+
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(maxAvailableHeight, View.MeasureSpec.AT_MOST)
+        scroll.measure(widthSpec, heightSpec)
+        val popupHeight = scroll.measuredHeight.coerceAtMost(maxAvailableHeight)
 
         val animStyleRes = resources.getIdentifier("BrowserPopupMenuAnim", "style", packageName)
-        val popup = PopupWindow(
-            scroll,
-            popupWidth,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            true
-        ).apply {
+        val popup = PopupWindow(scroll, popupWidth, popupHeight, true).apply {
             if (animStyleRes != 0) {
                 animationStyle = animStyleRes
             }
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isClippingEnabled = true
             elevation = px(10f).toFloat()
         }
 
         val animatedRows = mutableListOf<Pair<View, GradientDrawable>>()
-        val borderDrawableRes = resources.getIdentifier("bg_menu_item_card", "drawable", packageName)
 
         items.forEachIndexed { index, (id, label) ->
             val itemBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = px(14f).toFloat()
+                this.cornerRadius = px(14f).toFloat()
                 setColor(Color.parseColor("#24262A"))
                 setStroke(px(0.5f), Color.argb(20, 154, 160, 166))
             }
@@ -1377,11 +1394,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 14f
                 setTextColor(Color.parseColor("#E8EAED"))
                 setPadding(px(14f), px(11f), px(14f), px(11f))
-                background = if (borderDrawableRes != 0 && index in 1..8) {
-                    itemBg
-                } else {
-                    itemBg
-                }
+                background = itemBg
                 alpha = 0f
                 translationX = -px(30f).toFloat()
                 outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -1420,15 +1433,14 @@ class MainActivity : AppCompatActivity() {
             animatedRows.add(row to itemBg)
         }
 
-        scroll.post {
-            if (scroll.height > maxPopupHeight) {
-                popup.update(popupWidth, maxPopupHeight)
-            }
-        }
+        val anchorLoc = IntArray(2)
+        anchor.getLocationInWindow(anchorLoc)
+        val xPos = (anchorLoc[0] + anchor.width - popupWidth - px(4f))
+            .coerceAtLeast(rootLoc[0] + px(8f))
+        val yPos = (bottomTop - popupHeight - px(8f))
+            .coerceAtLeast(topLimit)
 
-        val xOff = -(popupWidth - anchor.width) - px(6f)
-        val yOff = -maxPopupHeight.coerceAtMost(px(460f)) - px(10f)
-        popup.showAsDropDown(anchor, xOff, yOff)
+        popup.showAtLocation(rootLayout, Gravity.NO_GRAVITY, xPos, yPos)
 
         animatedRows.forEachIndexed { i, (row, bg) ->
             val startDelay = i * 32L
