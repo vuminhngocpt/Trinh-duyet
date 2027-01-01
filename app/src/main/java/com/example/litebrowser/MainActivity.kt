@@ -16,6 +16,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -378,8 +379,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearActiveSnapshotCache(tabId: Long? = null) {
         if (tabId == null || activeSnapshotTabId == tabId) {
-            if (::ivTabSnapshot.isInitialized && ivTabSnapshot.drawable === activeSnapshotBitmap) {
-                ivTabSnapshot.setImageDrawable(null)
+            if (::ivTabSnapshot.isInitialized) {
+                val currentBmp = (ivTabSnapshot.drawable as? BitmapDrawable)?.bitmap
+                if (currentBmp != null && currentBmp === activeSnapshotBitmap) {
+                    ivTabSnapshot.setImageDrawable(null)
+                }
             }
             activeSnapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
             activeSnapshotBitmap = null
