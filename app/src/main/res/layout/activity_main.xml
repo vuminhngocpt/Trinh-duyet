@@ -6,15 +6,16 @@
     android:background="#FFFFFF"
     android:orientation="vertical">
 
+    <!-- Thanh trên gọn, cân đối -->
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:background="#1F1F1F"
+        android:layout_height="52dp"
+        android:background="#F1F3F4"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp">
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp">
 
         <ImageButton
             android:id="@+id/btnTabs"
@@ -22,27 +23,29 @@
             android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Tab"
-            android:padding="8dp"
+            android:padding="9dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_tabs" />
 
         <EditText
             android:id="@+id/etUrl"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginStart="4dp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_url_bar_dark"
-            android:hint="Nhập URL hoặc tìm kiếm..."
+            android:background="@drawable/bg_url_bar_light"
+            android:ellipsize="end"
+            android:hint="Tìm kiếm hoặc nhập URL"
             android:imeOptions="actionGo"
             android:inputType="textUri"
+            android:maxLines="1"
             android:paddingStart="14dp"
             android:paddingEnd="14dp"
             android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#9AA0A6"
-            android:textSize="14sp" />
+            android:textColor="#202124"
+            android:textColorHint="#5F6368"
+            android:textSize="13.5sp" />
 
         <ImageButton
             android:id="@+id/btnReload"
@@ -52,18 +55,19 @@
             android:contentDescription="Tải lại"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_refresh" />
+            android:src="@drawable/ic_reload" />
     </LinearLayout>
 
     <ProgressBar
         android:id="@+id/progressBar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="2dp"
+        android:layout_height="2.5dp"
         android:max="100"
         android:progressTint="#1A73E8"
         android:visibility="gone" />
 
+    <!-- Vùng nội dung chính -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -76,24 +80,24 @@
 
         <ImageButton
             android:id="@+id/btnExitFullscreen"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_gravity="top|end"
-            android:layout_margin="10dp"
-            android:alpha="0.78"
-            android:background="#CC1F1F1F"
+            android:layout_margin="12dp"
+            android:background="@drawable/bg_fullscreen_exit"
             android:contentDescription="Thoát toàn màn hình"
-            android:padding="8dp"
+            android:padding="9dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_refresh"
+            android:src="@drawable/ic_close"
             android:visibility="gone" />
     </FrameLayout>
 
+    <!-- Thanh trạng thái tải về -->
     <LinearLayout
         android:id="@+id/downloadStatusBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#262626"
+        android:background="#E8EAED"
         android:orientation="vertical"
         android:paddingStart="12dp"
         android:paddingTop="6dp"
@@ -106,37 +110,41 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="middle"
-            android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:maxLines="1"
+            android:textColor="#202124"
+            android:textSize="12.5sp"
             android:textStyle="bold" />
-
-        <ProgressBar
-            android:id="@+id/pbDownload"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="4dp"
-            android:layout_marginTop="4dp"
-            android:max="100"
-            android:progressTint="#1A73E8" />
 
         <TextView
             android:id="@+id/tvDownloadMeta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:singleLine="true"
-            android:textColor="#BDC1C6"
+            android:maxLines="1"
+            android:textColor="#5F6368"
             android:textSize="11sp" />
+
+        <ProgressBar
+            android:id="@+id/pbDownload"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="4dp"
+            android:max="100" />
     </LinearLayout>
 
+    <!-- Đường phân cách mảnh trước thanh dưới -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="0.5dp"
+        android:background="#DADCE0" />
+
+    <!-- Thanh dưới gọn, đồng màu với topBar -->
     <LinearLayout
         android:id="@+id/bottomBar"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
-        android:background="#1F1F1F"
-        android:elevation="6dp"
-        android:gravity="center"
+        android:layout_height="46dp"
+        android:background="#F1F3F4"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <ImageButton
@@ -145,10 +153,10 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Lùi"
-            android:padding="13dp"
+            android:contentDescription="Quay lại"
+            android:padding="12dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_arrow_back" />
+            android:src="@drawable/ic_back" />
 
         <ImageButton
             android:id="@+id/btnForward"
@@ -156,10 +164,10 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Tiến"
-            android:padding="13dp"
+            android:contentDescription="Tiến tới"
+            android:padding="12dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_arrow_forward" />
+            android:src="@drawable/ic_forward" />
 
         <ImageButton
             android:id="@+id/btnMenu"
@@ -168,9 +176,9 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Menu"
-            android:padding="14dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_more_vert" />
+            android:src="@drawable/ic_menu" />
     </LinearLayout>
 
 </LinearLayout>
