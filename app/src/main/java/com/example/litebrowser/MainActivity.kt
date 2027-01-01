@@ -30,7 +30,6 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
@@ -198,7 +197,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        scheduleHideSnapshot(400L)
+        scheduleHideSnapshot(350L)
     }
 
     private var canGoBack = false
@@ -351,26 +350,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun captureCurrentTabSnapshot(tab: BrowserTab?) {
         if (tab == null || !::geckoView.isInitialized || geckoView.width <= 0 || geckoView.height <= 0) return
-
-        val surfaceView = findSurfaceView(geckoView)
-        if (surfaceView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && surfaceView.holder.surface.isValid) {
-            val targetW = (geckoView.width / 2).coerceAtLeast(1)
-            val targetH = (geckoView.height / 2).coerceAtLeast(1)
-            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
-            try {
-                PixelCopy.request(surfaceView, bmp, { result ->
-                    if (result == PixelCopy.SUCCESS) {
-                        saveSnapshot(tab.id, bmp)
-                    } else if (!bmp.isRecycled) {
-                        bmp.recycle()
-                    }
-                }, uiHandler)
-                return
-            } catch (_: Exception) {
-                if (!bmp.isRecycled) bmp.recycle()
-            }
-        }
-
         try {
             val targetW = (geckoView.width / 2).coerceAtLeast(1)
             val targetH = (geckoView.height / 2).coerceAtLeast(1)
@@ -426,7 +405,7 @@ class MainActivity : AppCompatActivity() {
         ivTabSnapshot.visibility = View.VISIBLE
     }
 
-    private fun scheduleHideSnapshot(delayMs: Long = 280L) {
+    private fun scheduleHideSnapshot(delayMs: Long = 260L) {
         uiHandler.removeCallbacks(hideSnapshotRunnable)
         uiHandler.postDelayed(hideSnapshotRunnable, delayMs)
     }
@@ -529,9 +508,9 @@ class MainActivity : AppCompatActivity() {
             etUrl.setText(savedUrl)
         }
 
-        val shouldRecoverReload = pendingSurfaceRecovery
+        val shouldReload = pendingSurfaceRecovery
         pendingSurfaceRecovery = false
-        recoverAfterMultitask(forceReloadIfBlank = shouldRecoverReload)
+        recoverAfterMultitask(forceReloadIfBlank = shouldReload)
 
         ViewCompat.requestApplyInsets(rootLayout)
     }
