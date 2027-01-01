@@ -10,6 +10,7 @@
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
+        android:icon="@drawable/ic_browser_alt"
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
@@ -29,14 +30,9 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
-            android:exported="true"
+            android:exported="false"
             android:hardwareAccelerated="true"
-            android:launchMode="singleTask">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:launchMode="singleTask" />
 
         <activity-alias
             android:name=".MainActivityAltIcon"
@@ -52,3 +48,4 @@
         </activity-alias>
     </application>
 </manifest>
+
