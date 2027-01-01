@@ -134,7 +134,7 @@ class MainActivity : AppCompatActivity() {
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
     private val snapshotMemoryCache = object : LinkedHashMap<Long, Bitmap>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Bitmap>?): Boolean {
-            val shouldRemove = size > 4
+            val shouldRemove = size > 3
             if (shouldRemove && eldest != null && !eldest.value.isRecycled) {
                 eldest.value.recycle()
             }
@@ -233,7 +233,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        } catch (_: Exception) {
+        }
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         getRuntime(this)
@@ -318,14 +321,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun maxBackgroundSessionsForDevice(): Int {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(info)
-        val totalGb = info.totalMem / (1024.0 * 1024.0 * 1024.0)
-        return when {
-            info.lowMemory || totalGb < 3.5 -> 1
-            totalGb < 6.0 -> 2
-            else -> 4
+        val isLowRam = am?.isLowRamDevice == true
+        val memClass = am?.memoryClass ?: 128
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+            val info = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(info)
+            val totalGb = info.totalMem / (1024.0 * 1024.0 * 1024.0)
+            return when {
+                isLowRam || info.lowMemory || totalGb < 2.5 || memClass <= 96 -> 1
+                totalGb < 5.5 -> 2
+                else -> 3
+            }
         }
+        return if (isLowRam || memClass <= 96) 1 else 2
     }
 
     private fun snapshotFile(tabId: Long): File {
@@ -375,7 +384,7 @@ class MainActivity : AppCompatActivity() {
         downloadExecutor.execute {
             try {
                 FileOutputStream(snapshotFile(tabId)).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 72, out)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
                 }
             } catch (_: Exception) {
             }
@@ -659,25 +668,29 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
-        if (enabled) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                )
+            if (enabled) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        } catch (_: Exception) {
+        }
+
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (enabled) {
+            (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_FULLSCREEN)
         } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            View.SYSTEM_UI_FLAG_VISIBLE
         }
 
         ViewCompat.requestApplyInsets(rootLayout)
@@ -1040,7 +1053,7 @@ class MainActivity : AppCompatActivity() {
                     existingBytes = 0L
                 }
 
-                val contentLength = conn.contentLengthLong
+                val contentLength = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
                 item.totalBytes = if (contentLength > 0L) existingBytes + contentLength else -1L
                 item.downloadedBytes = existingBytes
 
