@@ -130,8 +130,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var themedIcons: List<ImageButton>
     private var session: GeckoSession? = null
     private var pendingSurfaceRecovery = false
+    private var lastResumeRecoveryAt = 0L
     private var tabsDialog: AlertDialog? = null
     private var exitDialog: AlertDialog? = null
+    private var activePopup: PopupWindow? = null
 
     private val tabs = mutableListOf<BrowserTab>()
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
@@ -312,6 +314,7 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
             isClickable = false
             isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
         val index = (parent.indexOfChild(geckoView) + 1).coerceAtMost(parent.childCount)
@@ -493,6 +496,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        activePopup?.dismiss()
+        activePopup = null
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         val tab = tabs.getOrNull(activeTabIndex)
         captureCurrentTabSnapshot(tab)
@@ -510,8 +515,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        resetChromeBarsImmediate()
-        val runtime = getRuntime(this)
         val tab = currentTabOrNull() ?: run {
             tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
             switchToTab(0)
@@ -519,43 +522,59 @@ class MainActivity : AppCompatActivity() {
         }
 
         showSnapshotOverlay(tab.id)
-
-        val current = session
         val savedUrl = prefs.getString(KEY_LAST_URL, tab.url)
             ?.takeIf { it.startsWith("http") }
             ?: tab.url
+        if (savedUrl.startsWith("http") && etUrl.text.toString() == "about:blank") {
+            etUrl.setText(savedUrl)
+        }
+
+        val shouldRecoverReload = pendingSurfaceRecovery
+        pendingSurfaceRecovery = false
+        recoverAfterMultitask(forceReloadIfBlank = shouldRecoverReload)
+
+        ViewCompat.requestApplyInsets(rootLayout)
+    }
+
+    private fun recoverAfterMultitask(forceReloadIfBlank: Boolean) {
+        resetChromeBarsImmediate()
+        themedIcons.forEach { it.isEnabled = true }
+
+        val runtime = getRuntime(this)
+        val current = session
 
         if (current != null) {
             try {
                 if (!current.isOpen) {
                     current.open(runtime)
                 }
-                current.setActive(true)
                 if (geckoView.session !== current) {
-                    geckoView.releaseSession()
                     geckoView.setSession(current)
                 }
-                geckoView.post {
-                    geckoView.invalidate()
-                    findSurfaceView(geckoView)?.invalidate()
-                    if (savedUrl.startsWith("http") && etUrl.text.toString() == "about:blank") {
-                        etUrl.setText(savedUrl)
-                    }
-                    scheduleHideSnapshot(350L)
-                }
-                if (pendingSurfaceRecovery) {
-                    pendingSurfaceRecovery = false
-                    uiHandler.removeCallbacks(surfaceRecoveryRunnable)
-                    uiHandler.postDelayed(surfaceRecoveryRunnable, 1200L)
-                }
+                current.setActive(true)
             } catch (_: Exception) {
                 switchToTab(activeTabIndex)
+                return
             }
         } else {
             switchToTab(activeTabIndex)
+            return
         }
 
-        ViewCompat.requestApplyInsets(rootLayout)
+        geckoView.post {
+            geckoView.visibility = View.VISIBLE
+            geckoView.requestLayout()
+            geckoView.invalidate()
+            findSurfaceView(geckoView)?.invalidate()
+            scheduleHideSnapshot(220L)
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (forceReloadIfBlank && now - lastResumeRecoveryAt > 1000L) {
+            lastResumeRecoveryAt = now
+            uiHandler.removeCallbacks(surfaceRecoveryRunnable)
+            uiHandler.postDelayed(surfaceRecoveryRunnable, 900L)
+        }
     }
 
     private fun setChromeBarsVisible(visible: Boolean) {
@@ -706,8 +725,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && isFullscreen) {
+        if (!hasFocus) return
+        if (isFullscreen) {
             setFullscreen(true)
+        } else {
+            recoverAfterMultitask(forceReloadIfBlank = false)
         }
     }
 
@@ -1751,6 +1773,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPopupMenu(anchor: View) {
+        activePopup?.dismiss()
+        activePopup = null
+
         val tab = currentTab()
         val dp = resources.displayMetrics.density
         fun px(v: Float) = (v * dp).toInt()
@@ -1887,7 +1912,11 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isClippingEnabled = true
             elevation = 0f
+            setOnDismissListener {
+                if (activePopup === this) activePopup = null
+            }
         }
+        activePopup = popup
 
         animatedRows.forEach { (row, _) ->
             val id = row.tag as Int
@@ -1982,6 +2011,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activePopup?.dismiss()
+        activePopup = null
         exitDialog?.dismiss()
         exitDialog = null
         tabsDialog?.dismiss()
