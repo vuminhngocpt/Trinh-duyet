@@ -1,6 +1,7 @@
 package com.example.litebrowser
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
@@ -10,6 +11,8 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
@@ -23,6 +26,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -32,7 +37,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -1300,48 +1305,152 @@ class MainActivity : AppCompatActivity() {
         updateTabButtonBadge()
     }
 
-    private fun showPopupMenu(view: View) {
+    private fun showPopupMenu(anchor: View) {
         val tab = currentTab()
-        val popup = PopupMenu(this, view)
-        popup.menu.apply {
-            add(0, 1, 0, "Tab mới")
-            add(0, 2, 1, "Đóng tab hiện tại")
-            add(0, 3, 2, "Tải tệp hiện tại")
-            add(0, 4, 3, "Tab tải về (${downloads.size})")
-            add(0, 5, 4, "Lưu dấu trang")
-            add(0, 6, 5, "Xem dấu trang")
-            add(0, 7, 6, "Dịch trang web")
-            add(0, 8, 7, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
-            add(0, 9, 8, "Chế độ đọc sách")
-            add(0, 10, 9, if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình")
-            add(0, 11, 10, "Tải lại trang chủ")
+        val dp = resources.displayMetrics.density
+        fun px(v: Float) = (v * dp).toInt()
+
+        val items = listOf(
+            1 to "Tab mới",
+            2 to "Đóng tab hiện tại",
+            3 to "Tải tệp hiện tại",
+            4 to "Tab tải về (${downloads.size})",
+            5 to "Lưu dấu trang",
+            6 to "Xem dấu trang",
+            7 to "Dịch trang web",
+            8 to if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính",
+            9 to "Chế độ đọc sách",
+            10 to if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
+            11 to "Tải lại trang chủ"
+        )
+
+        val containerBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = px(18f).toFloat()
+            setColor(Color.parseColor("#1B1D20"))
+            setStroke(px(1f), Color.parseColor("#34383E"))
         }
 
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> { createNewTab(HOME_URL); true }
-                2 -> { closeTab(activeTabIndex); true }
-                3 -> { enqueueDownload(tab.url); true }
-                4 -> { showDownloadsTabDialog(); true }
-                5 -> { saveBookmark(); true }
-                6 -> { showBookmarksDialog(); true }
-                7 -> { translateCurrentPage(); true }
-                8 -> {
-                    tab.isDesktopMode = !tab.isDesktopMode
-                    switchToTab(activeTabIndex)
-                    true
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(10f), px(10f), px(10f), px(10f))
+            background = containerBg
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+        }
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(container)
+        }
+
+        val popupWidth = (resources.displayMetrics.widthPixels * 0.66f).toInt()
+        val maxPopupHeight = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+
+        val animStyleRes = resources.getIdentifier("BrowserPopupMenuAnim", "style", packageName)
+        val popup = PopupWindow(
+            scroll,
+            popupWidth,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true
+        ).apply {
+            if (animStyleRes != 0) {
+                animationStyle = animStyleRes
+            }
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            elevation = px(10f).toFloat()
+        }
+
+        val animatedRows = mutableListOf<Pair<View, GradientDrawable>>()
+        val borderDrawableRes = resources.getIdentifier("bg_menu_item_card", "drawable", packageName)
+
+        items.forEachIndexed { index, (id, label) ->
+            val itemBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = px(14f).toFloat()
+                setColor(Color.parseColor("#24262A"))
+                setStroke(px(0.5f), Color.argb(20, 154, 160, 166))
+            }
+
+            val row = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(Color.parseColor("#E8EAED"))
+                setPadding(px(14f), px(11f), px(14f), px(11f))
+                background = if (borderDrawableRes != 0 && index in 1..8) {
+                    itemBg
+                } else {
+                    itemBg
                 }
-                9 -> { openReaderMode(); true }
-                10 -> { setFullscreen(!isFullscreen); true }
-                11 -> {
-                    tab.url = HOME_URL
-                    session?.loadUri(HOME_URL)
-                    true
+                alpha = 0f
+                translationX = -px(30f).toFloat()
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+                clipToOutline = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (index < items.lastIndex) bottomMargin = px(7f)
                 }
-                else -> false
+                setOnClickListener {
+                    popup.dismiss()
+                    when (id) {
+                        1 -> createNewTab(HOME_URL)
+                        2 -> closeTab(activeTabIndex)
+                        3 -> enqueueDownload(tab.url)
+                        4 -> showDownloadsTabDialog()
+                        5 -> saveBookmark()
+                        6 -> showBookmarksDialog()
+                        7 -> translateCurrentPage()
+                        8 -> {
+                            tab.isDesktopMode = !tab.isDesktopMode
+                            switchToTab(activeTabIndex)
+                        }
+                        9 -> openReaderMode()
+                        10 -> setFullscreen(!isFullscreen)
+                        11 -> {
+                            tab.url = HOME_URL
+                            session?.loadUri(HOME_URL)
+                        }
+                    }
+                }
+            }
+
+            container.addView(row)
+            animatedRows.add(row to itemBg)
+        }
+
+        scroll.post {
+            if (scroll.height > maxPopupHeight) {
+                popup.update(popupWidth, maxPopupHeight)
             }
         }
-        popup.show()
+
+        val xOff = -(popupWidth - anchor.width) - px(6f)
+        val yOff = -maxPopupHeight.coerceAtMost(px(460f)) - px(10f)
+        popup.showAsDropDown(anchor, xOff, yOff)
+
+        animatedRows.forEachIndexed { i, (row, bg) ->
+            val startDelay = i * 32L
+            row.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setStartDelay(startDelay)
+                .setDuration(220L)
+                .start()
+
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                this.startDelay = startDelay + 40L
+                duration = 280L
+                addUpdateListener { anim ->
+                    val t = anim.animatedValue as Float
+                    val strokeWidth = (px(1f) + (px(1f) * t)).toInt().coerceAtLeast(1)
+                    val alpha = (20 + (220 * t)).toInt().coerceIn(0, 255)
+                    bg.setStroke(strokeWidth, Color.argb(alpha, 154, 160, 166))
+                }
+                start()
+            }
+        }
     }
 
     private fun hideKeyboard() {
