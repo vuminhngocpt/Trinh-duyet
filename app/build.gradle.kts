@@ -4,7 +4,7 @@ plugins {
 }
 
 val geckoVersion: String = providers.gradleProperty("geckoViewVersion")
-    .orElse("REPLACE_WITH_GECKOVIEW_VERSION")
+    .orElse("133.0.20241125190000") // Thay bằng bản GeckoView có thật trên maven.mozilla.org
     .get()
 
 android {
@@ -17,6 +17,7 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.1"
+        vectorDrawables.useSupportLibrary = true
     }
 
     splits {
@@ -51,18 +52,18 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        val baseCode = android.defaultConfig.versionCode ?: 1
         variant.outputs.forEach { output ->
-            val abi = output.filters
-                .find { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
-                ?.identifier
-            val baseCode = android.defaultConfig.versionCode ?: 1
-            output.versionCode.set(
-                when (abi) {
-                    "armeabi-v7a" -> baseCode * 10 + 1
-                    "arm64-v8a" -> baseCode * 10 + 2
-                    else -> baseCode
-                }
-            )
+            val abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }?.identifier
+
+            val computedCode = when (abiFilter) {
+                "armeabi-v7a" -> baseCode * 10 + 1
+                "arm64-v8a" -> baseCode * 10 + 2
+                else -> baseCode
+            }
+            output.versionCode.set(computedCode)
         }
     }
 }
@@ -71,10 +72,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
 
-    // Nếu bản GeckoView bạn chọn publish theo ABI:
-    // implementation("org.mozilla.geckoview:geckoview-armeabi-v7a:$geckoVersion")
-    // implementation("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoVersion")
-
-    // Hoặc dùng gói omni/release khớp với phiên bản có thật trên maven.mozilla.org:
+    // Dùng omni cho bản gọn/đa ABI phổ biến (hoặc đổi sang geckoview-<abi> nếu bản bạn chọn tách ABI)
     implementation("org.mozilla.geckoview:geckoview-omni:$geckoVersion")
 }
