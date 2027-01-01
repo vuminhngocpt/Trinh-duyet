@@ -47,14 +47,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.ImageViewCompat
-import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
-import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import java.io.File
 import java.io.FileOutputStream
@@ -114,7 +112,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var themedIcons: List<ImageButton>
     private var session: GeckoSession? = null
     private var pendingSurfaceRecovery = false
-    private var darkExtensionPort: WebExtension.Port? = null
 
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabIndex = 0
@@ -157,7 +154,6 @@ class MainActivity : AppCompatActivity() {
 
     private var canGoBack = false
     private var canGoForward = false
-    private var isDarkMode = true
     private var isFullscreen = false
 
     private var isBarsAutoHidden = false
@@ -168,133 +164,23 @@ class MainActivity : AppCompatActivity() {
         private const val HOME_URL = "https://www.google.com"
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
-        private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_LAST_URL = "last_url"
-        private const val DARK_EXT_LOCATION = "resource://android/assets/dark_mode/"
-        private const val DARK_EXT_ID = "lite-dark-mode@example.com"
-        private const val DARK_EXT_PORT = "lite_dark_mode"
         private const val REQUEST_STORAGE_PERMISSION = 1001
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
 
-        @Volatile
-        private var darkExtension: WebExtension? = null
-
-        @Volatile
-        private var latestDarkMode: Boolean = true
-
-        @Volatile
-        private var activePortOwner: java.lang.ref.WeakReference<MainActivity>? = null
-
-        private fun toColorScheme(dark: Boolean): Int {
-            return if (dark) {
-                GeckoRuntimeSettings.COLOR_SCHEME_DARK
-            } else {
-                GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
-            }
-        }
-
-        private fun getRuntime(context: Context, darkMode: Boolean? = null): GeckoRuntime {
+        private fun getRuntime(context: Context): GeckoRuntime {
             val existing = runtimeInstance
-            if (existing != null) {
-                if (darkMode != null) {
-                    latestDarkMode = darkMode
-                    applyRuntimeColorScheme(existing, darkMode)
-                }
-                return existing
-            }
+            if (existing != null) return existing
             return synchronized(this) {
-                runtimeInstance ?: run {
-                    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    val initialDark = darkMode ?: prefs.getBoolean(KEY_DARK_MODE, true)
-                    latestDarkMode = initialDark
-                    GeckoRuntime.create(
-                        context.applicationContext,
-                        GeckoRuntimeSettings.Builder()
-                            .remoteDebuggingEnabled(false)
-                            .preferredColorScheme(toColorScheme(initialDark))
-                            .build()
-                    ).also { runtimeInstance = it }
-                }
+                runtimeInstance ?: GeckoRuntime.create(
+                    context.applicationContext,
+                    GeckoRuntimeSettings.Builder()
+                        .remoteDebuggingEnabled(false)
+                        .build()
+                ).also { runtimeInstance = it }
             }
-        }
-
-        private fun applyRuntimeColorScheme(runtime: GeckoRuntime, dark: Boolean) {
-            try {
-                runtime.settings.preferredColorScheme = toColorScheme(dark)
-            } catch (_: Exception) {
-            }
-        }
-
-        private fun postEnabledToPort(port: WebExtension.Port, enabled: Boolean) {
-            try {
-                port.postMessage(JSONObject().put("enabled", enabled))
-            } catch (_: Exception) {
-            }
-        }
-
-        private fun attachMessageDelegate(ext: WebExtension) {
-            val messageDelegate = object : WebExtension.MessageDelegate {
-                override fun onConnect(port: WebExtension.Port) {
-                    val owner = activePortOwner?.get()
-                    if (owner != null && !owner.isFinishing && !owner.isDestroyed) {
-                        owner.darkExtensionPort = port
-                        postEnabledToPort(port, owner.isDarkMode)
-                    } else {
-                        postEnabledToPort(port, latestDarkMode)
-                    }
-
-                    port.setDelegate(object : WebExtension.PortDelegate {
-                        override fun onDisconnect(disconnectedPort: WebExtension.Port) {
-                            val currentOwner = activePortOwner?.get()
-                            if (currentOwner != null && currentOwner.darkExtensionPort === disconnectedPort) {
-                                currentOwner.darkExtensionPort = null
-                            }
-                        }
-                    })
-                }
-            }
-
-            try {
-                ext.setMessageDelegate(messageDelegate, DARK_EXT_PORT)
-            } catch (_: Exception) {
-            }
-        }
-
-        private fun ensureDarkModeExtension(
-            activity: MainActivity,
-            runtime: GeckoRuntime,
-            enabled: Boolean,
-            onPortReady: ((WebExtension.Port) -> Unit)? = null
-        ) {
-            latestDarkMode = enabled
-            activePortOwner = java.lang.ref.WeakReference(activity)
-
-            val existingPort = activity.darkExtensionPort
-            if (existingPort != null) {
-                postEnabledToPort(existingPort, enabled)
-                onPortReady?.invoke(existingPort)
-                return
-            }
-
-            val cached = darkExtension
-            if (cached != null) {
-                attachMessageDelegate(cached)
-                return
-            }
-
-            runtime.webExtensionController
-                .ensureBuiltIn(DARK_EXT_LOCATION, DARK_EXT_ID)
-                .accept(
-                    { ext ->
-                        if (ext != null) {
-                            darkExtension = ext
-                            attachMessageDelegate(ext)
-                        }
-                    },
-                    { }
-                )
         }
     }
 
@@ -306,14 +192,7 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true)
-        latestDarkMode = isDarkMode
-        val runtime = getRuntime(this, isDarkMode)
-
-        ensureDarkModeExtension(this, runtime, isDarkMode) { port ->
-            darkExtensionPort = port
-            pushDarkModeToExtension()
-        }
+        getRuntime(this)
 
         rootLayout = findViewById(R.id.rootLayout)
         topBar = findViewById(R.id.topBar)
@@ -358,7 +237,7 @@ class MainActivity : AppCompatActivity() {
         downloadStatusBar.setOnClickListener { showDownloadsTabDialog() }
         btnExitFullscreen.setOnClickListener { setFullscreen(false) }
 
-        applyTheme(reloadTab = false)
+        applyDefaultChromeStyle()
 
         val savedStateUrl = savedInstanceState?.getString(KEY_LAST_URL)
         val initialUrl = listOfNotNull(savedStateUrl, prefs.getString(KEY_LAST_URL, null), HOME_URL)
@@ -366,32 +245,6 @@ class MainActivity : AppCompatActivity() {
             ?: HOME_URL
         tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
         switchToTab(0)
-    }
-
-    private fun pushDarkModeToExtension() {
-        latestDarkMode = isDarkMode
-        val port = darkExtensionPort ?: return
-        try {
-            port.postMessage(JSONObject().put("enabled", isDarkMode))
-        } catch (_: Exception) {
-            darkExtensionPort = null
-        }
-    }
-
-    private fun reloadCurrentTabForTheme() {
-        val current = session ?: return
-        if (tabs.isEmpty()) return
-        val url = currentTab().url
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            uiHandler.postDelayed({
-                if (!isFinishing && !isDestroyed && session === current && current.isOpen) {
-                    try {
-                        current.reload()
-                    } catch (_: Exception) {
-                    }
-                }
-            }, 180L)
-        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -445,12 +298,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resetChromeBarsImmediate()
-        val runtime = getRuntime(this, isDarkMode)
-        ensureDarkModeExtension(this, runtime, isDarkMode) { port ->
-            darkExtensionPort = port
-            pushDarkModeToExtension()
-        }
-        pushDarkModeToExtension()
+        val runtime = getRuntime(this)
 
         val current = session
         val savedUrl = prefs.getString(KEY_LAST_URL, currentTab().url)
@@ -648,7 +496,7 @@ class MainActivity : AppCompatActivity() {
         closeCurrentSession()
         val newSession = createGeckoSession(tab.isDesktopMode)
         session = newSession
-        newSession.open(getRuntime(this, isDarkMode))
+        newSession.open(getRuntime(this))
         geckoView.setSession(newSession)
         newSession.loadUri(tab.url)
         updateTabButtonBadge()
@@ -1010,10 +858,10 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
 
-        val cardBg = if (isDarkMode) Color.parseColor("#25272A") else Color.parseColor("#F1F3F4")
-        val titleColor = if (isDarkMode) Color.parseColor("#FFFFFF") else Color.parseColor("#202124")
-        val subColor = if (isDarkMode) Color.parseColor("#BDC1C6") else Color.parseColor("#5F6368")
-        val accentColor = if (isDarkMode) Color.parseColor("#8AB4F8") else Color.parseColor("#1A73E8")
+        val cardBg = Color.parseColor("#F1F3F4")
+        val titleColor = Color.parseColor("#202124")
+        val subColor = Color.parseColor("#5F6368")
+        val accentColor = Color.parseColor("#1A73E8")
 
         val scroll = ScrollView(this)
         val container = LinearLayout(this).apply {
@@ -1406,8 +1254,8 @@ class MainActivity : AppCompatActivity() {
             textSize = fontSize
             setPadding(36, 36, 36, 36)
             setLineSpacing(6f, 1.3f)
-            setBackgroundColor(if (isDarkMode) Color.parseColor("#121212") else Color.parseColor("#FAF6E9"))
-            setTextColor(if (isDarkMode) Color.parseColor("#E8EAED") else Color.parseColor("#2B2B2B"))
+            setBackgroundColor(Color.parseColor("#FAF6E9"))
+            setTextColor(Color.parseColor("#2B2B2B"))
         }
         scrollView.addView(textView)
 
@@ -1431,50 +1279,25 @@ class MainActivity : AppCompatActivity() {
         showDownloadsTabDialog()
     }
 
-    private fun applyTheme(reloadTab: Boolean = true) {
-        latestDarkMode = isDarkMode
-        val runtime = getRuntime(this, isDarkMode)
-
-        val iconColor = if (isDarkMode) Color.parseColor("#E8EAED") else Color.parseColor("#3C4043")
+    private fun applyDefaultChromeStyle() {
+        val iconColor = Color.parseColor("#3C4043")
         val tintList = ColorStateList.valueOf(iconColor)
 
-        if (isDarkMode) {
-            rootLayout.setBackgroundColor(Color.parseColor("#121212"))
-            geckoView.setBackgroundColor(Color.parseColor("#121212"))
-            topBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
-            bottomBar.setBackgroundColor(Color.parseColor("#1F1F1F"))
-            downloadStatusBar.setBackgroundColor(Color.parseColor("#262626"))
-            tvDownloadTitle.setTextColor(Color.parseColor("#FFFFFF"))
-            tvDownloadMeta.setTextColor(Color.parseColor("#BDC1C6"))
-            etUrl.setBackgroundResource(R.drawable.bg_url_bar_dark)
-            etUrl.setTextColor(Color.parseColor("#FFFFFF"))
-            etUrl.setHintTextColor(Color.parseColor("#9AA0A6"))
-        } else {
-            rootLayout.setBackgroundColor(Color.parseColor("#FFFFFF"))
-            geckoView.setBackgroundColor(Color.parseColor("#FFFFFF"))
-            topBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
-            bottomBar.setBackgroundColor(Color.parseColor("#F8F9FA"))
-            downloadStatusBar.setBackgroundColor(Color.parseColor("#E8EAED"))
-            tvDownloadTitle.setTextColor(Color.parseColor("#202124"))
-            tvDownloadMeta.setTextColor(Color.parseColor("#5F6368"))
-            etUrl.setBackgroundResource(R.drawable.bg_url_bar_light)
-            etUrl.setTextColor(Color.parseColor("#202124"))
-            etUrl.setHintTextColor(Color.parseColor("#5F6368"))
-        }
+        rootLayout.setBackgroundColor(Color.parseColor("#FFFFFF"))
+        geckoView.setBackgroundColor(Color.parseColor("#FFFFFF"))
+        topBar.setBackgroundColor(Color.parseColor("#F1F3F4"))
+        bottomBar.setBackgroundColor(Color.parseColor("#F8F9FA"))
+        downloadStatusBar.setBackgroundColor(Color.parseColor("#E8EAED"))
+        tvDownloadTitle.setTextColor(Color.parseColor("#202124"))
+        tvDownloadMeta.setTextColor(Color.parseColor("#5F6368"))
+        etUrl.setBackgroundResource(R.drawable.bg_url_bar_light)
+        etUrl.setTextColor(Color.parseColor("#202124"))
+        etUrl.setHintTextColor(Color.parseColor("#5F6368"))
 
         themedIcons.forEach { btn ->
             ImageViewCompat.setImageTintList(btn, tintList)
         }
         updateTabButtonBadge()
-
-        ensureDarkModeExtension(this, runtime, isDarkMode) { port ->
-            darkExtensionPort = port
-            pushDarkModeToExtension()
-        }
-
-        if (reloadTab) {
-            reloadCurrentTabForTheme()
-        }
     }
 
     private fun showPopupMenu(view: View) {
@@ -1489,10 +1312,9 @@ class MainActivity : AppCompatActivity() {
             add(0, 6, 5, "Xem dấu trang")
             add(0, 7, 6, "Dịch trang web")
             add(0, 8, 7, if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính")
-            add(0, 9, 8, if (isDarkMode) "Chế độ sáng" else "Chế độ tối")
-            add(0, 10, 9, "Chế độ đọc sách")
-            add(0, 11, 10, if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình")
-            add(0, 12, 11, "Tải lại trang chủ")
+            add(0, 9, 8, "Chế độ đọc sách")
+            add(0, 10, 9, if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình")
+            add(0, 11, 10, "Tải lại trang chủ")
         }
 
         popup.setOnMenuItemClickListener { item ->
@@ -1509,15 +1331,9 @@ class MainActivity : AppCompatActivity() {
                     switchToTab(activeTabIndex)
                     true
                 }
-                9 -> {
-                    isDarkMode = !isDarkMode
-                    prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode).apply()
-                    applyTheme(reloadTab = true)
-                    true
-                }
-                10 -> { openReaderMode(); true }
-                11 -> { setFullscreen(!isFullscreen); true }
-                12 -> {
+                9 -> { openReaderMode(); true }
+                10 -> { setFullscreen(!isFullscreen); true }
+                11 -> {
                     tab.url = HOME_URL
                     session?.loadUri(HOME_URL)
                     true
@@ -1554,10 +1370,6 @@ class MainActivity : AppCompatActivity() {
         downloads.values.forEach { it.pauseFlag.set(true) }
         downloadExecutor.shutdownNow()
         closeCurrentSession()
-        if (activePortOwner?.get() === this) {
-            activePortOwner = null
-        }
-        darkExtensionPort = null
         super.onDestroy()
     }
 }
