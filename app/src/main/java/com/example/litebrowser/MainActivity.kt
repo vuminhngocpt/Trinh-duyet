@@ -61,6 +61,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.ImageViewCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -191,7 +193,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        scheduleHideSnapshot(180L)
+        scheduleHideSnapshot(350L)
     }
 
     private var canGoBack = false
@@ -278,7 +280,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnTabs.setOnClickListener { showTabsDialog() }
-        btnReload.setOnClickListener { session?.reload() }
+        btnReload.setOnClickListener {
+            val tab = currentTabOrNull()
+            if (tab != null) showSnapshotOverlay(tab.id)
+            session?.reload()
+        }
         btnBack.setOnClickListener { if (canGoBack) session?.goBack() }
         btnForward.setOnClickListener { if (canGoForward) session?.goForward() }
         btnMenu.setOnClickListener { showPopupMenu(it) }
@@ -287,12 +293,91 @@ class MainActivity : AppCompatActivity() {
 
         applyDefaultChromeStyle()
 
-        val savedStateUrl = savedInstanceState?.getString(KEY_LAST_URL)
-        val initialUrl = listOfNotNull(savedStateUrl, prefs.getString(KEY_LAST_URL, null), HOME_URL)
-            .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
-            ?: HOME_URL
-        tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
-        switchToTab(0)
+        val restored = loadSavedTabsFromDisk()
+        if (!restored) {
+            val savedStateUrl = savedInstanceState?.getString(KEY_LAST_URL)
+            val initialUrl = listOfNotNull(savedStateUrl, prefs.getString(KEY_LAST_URL, null), HOME_URL)
+                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                ?: HOME_URL
+            tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
+        }
+        switchToTab(activeTabIndex.coerceIn(0, tabs.lastIndex))
+    }
+
+    private fun tabStateFile(): File {
+        val dir = File(filesDir, "browser_state").apply { if (!exists()) mkdirs() }
+        return File(dir, "tabs_state.json")
+    }
+
+    private fun saveTabsToDisk() {
+        try {
+            val arr = JSONArray()
+            tabs.forEach { tab ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", tab.id)
+                        put("url", tab.url)
+                        put("title", tab.title)
+                        put("desktop", tab.isDesktopMode)
+                        put("loaded", tab.hasLoadedOnce)
+                    }
+                )
+            }
+            val payload = JSONObject().apply {
+                put("activeIndex", activeTabIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)))
+                put("nextTabId", nextTabId)
+                put("tabs", arr)
+            }.toString()
+
+            val file = tabStateFile()
+            FileOutputStream(file).use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadSavedTabsFromDisk(): Boolean {
+        val file = tabStateFile()
+        if (!file.exists()) return false
+        return try {
+            val text = file.readText(Charsets.UTF_8)
+            val root = JSONObject(text)
+            val arr = root.optJSONArray("tabs") ?: return false
+            if (arr.length() == 0) return false
+
+            tabs.clear()
+            var maxId = 0L
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optLong("id", (i + 1).toLong())
+                val url = obj.optString("url", HOME_URL).takeIf { it.startsWith("http") } ?: HOME_URL
+                val title = obj.optString("title", "Tab mới")
+                val desktop = obj.optBoolean("desktop", false)
+                val loaded = obj.optBoolean("loaded", false)
+                if (id > maxId) maxId = id
+                tabs.add(
+                    BrowserTab(
+                        id = id,
+                        url = url,
+                        title = title,
+                        isDesktopMode = desktop,
+                        hasLoadedOnce = loaded
+                    )
+                )
+            }
+            if (tabs.isEmpty()) return false
+            nextTabId = maxOf(root.optLong("nextTabId", maxId + 1L), maxId + 1L)
+            activeTabIndex = root.optInt("activeIndex", 0).coerceIn(0, tabs.lastIndex)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun deleteTabStorage(tabId: Long) {
+        snapshotMemoryCache.remove(tabId)?.let { if (!it.isRecycled) it.recycle() }
+        val snap = snapshotFile(tabId)
+        if (snap.exists()) snap.delete()
+        saveTabsToDisk()
     }
 
     private fun createSnapshotOverlayIfNeeded(): ImageView {
@@ -338,7 +423,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun snapshotFile(tabId: Long): File {
-        val dir = File(cacheDir, "tab_snapshots").apply { if (!exists()) mkdirs() }
+        val dir = File(filesDir, "tab_snapshots").apply { if (!exists()) mkdirs() }
         return File(dir, "tab_$tabId.jpg")
     }
 
@@ -361,10 +446,11 @@ class MainActivity : AppCompatActivity() {
             if (old !== bitmap && !old.isRecycled) old.recycle()
         }
         snapshotMemoryCache[tabId] = bitmap
+        val outFile = snapshotFile(tabId)
         downloadExecutor.execute {
             try {
-                FileOutputStream(snapshotFile(tabId)).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                FileOutputStream(outFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)
                 }
             } catch (_: Exception) {
             }
@@ -384,17 +470,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSnapshotOverlay(tabId: Long, fallbackColor: Int = Color.WHITE) {
+    private fun showSnapshotOverlay(tabId: Long) {
         uiHandler.removeCallbacks(hideSnapshotRunnable)
         val bmp = loadSnapshot(tabId) ?: return
         ivTabSnapshot.animate().cancel()
         ivTabSnapshot.alpha = 1f
         ivTabSnapshot.setImageBitmap(bmp)
-        ivTabSnapshot.setBackgroundColor(Color.TRANSPARENT)
+        ivTabSnapshot.setBackgroundColor(Color.WHITE)
         ivTabSnapshot.visibility = View.VISIBLE
     }
 
-    private fun scheduleHideSnapshot(delayMs: Long = 220L) {
+    private fun scheduleHideSnapshot(delayMs: Long = 350L) {
         uiHandler.removeCallbacks(hideSnapshotRunnable)
         uiHandler.postDelayed(hideSnapshotRunnable, delayMs)
     }
@@ -412,6 +498,7 @@ class MainActivity : AppCompatActivity() {
     @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
+        saveTabsToDisk()
         trimBackgroundSessions(keepCount = 1)
     }
 
@@ -419,10 +506,12 @@ class MainActivity : AppCompatActivity() {
         super.onTrimMemory(level)
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
+                saveTabsToDisk()
                 trimBackgroundSessions(keepCount = 1)
                 snapshotMemoryCache.clear()
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                saveTabsToDisk()
                 trimBackgroundSessions(keepCount = 1)
             }
         }
@@ -460,6 +549,7 @@ class MainActivity : AppCompatActivity() {
             outState.putString(KEY_LAST_URL, url)
             prefs.edit().putString(KEY_LAST_URL, url).apply()
         }
+        saveTabsToDisk()
     }
 
     override fun onPause() {
@@ -469,6 +559,7 @@ class MainActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         val tab = tabs.getOrNull(activeTabIndex)
         captureCurrentTabSnapshot(tab)
+        saveTabsToDisk()
         session?.setActive(false)
         val url = tab?.url
         if (!url.isNullOrBlank() && url != "about:blank") {
@@ -479,15 +570,20 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         pendingSurfaceRecovery = true
+        saveTabsToDisk()
     }
 
     override fun onResume() {
         super.onResume()
         val tab = currentTabOrNull() ?: run {
-            tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
-            switchToTab(0)
+            if (!loadSavedTabsFromDisk()) {
+                tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
+            }
+            switchToTab(activeTabIndex.coerceIn(0, tabs.lastIndex))
             return
         }
+
+        showSnapshotOverlay(tab.id)
 
         val savedUrl = prefs.getString(KEY_LAST_URL, tab.url)
             ?.takeIf { it.startsWith("http") }
@@ -505,6 +601,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
         super.onMultiWindowModeChanged(isInMultiWindowMode)
+        currentTabOrNull()?.let { showSnapshotOverlay(it.id) }
         uiHandler.postDelayed({ recoverAfterMultitask(fromStop = false) }, 180L)
     }
 
@@ -540,7 +637,7 @@ class MainActivity : AppCompatActivity() {
                 sv.requestLayout()
                 sv.invalidate()
             }
-            scheduleHideSnapshot(220L)
+            scheduleHideSnapshot(500L)
         }
 
         val now = SystemClock.elapsedRealtime()
@@ -762,15 +859,16 @@ class MainActivity : AppCompatActivity() {
         if (isFreshSession || !tab.hasLoadedOnce) {
             tab.hasLoadedOnce = true
             targetSession.loadUri(tab.url)
-            scheduleHideSnapshot(900L)
+            scheduleHideSnapshot(1200L)
         } else {
             geckoView.post {
                 geckoView.invalidate()
                 findSurfaceView(geckoView)?.invalidate()
-                scheduleHideSnapshot(220L)
+                scheduleHideSnapshot(400L)
             }
         }
 
+        saveTabsToDisk()
         trimBackgroundSessions(keepCount = maxBackgroundSessionsForDevice())
         updateTabButtonBadge()
     }
@@ -823,8 +921,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        snapshotMemoryCache.remove(removed.id)?.let { if (!it.isRecycled) it.recycle() }
-        snapshotFile(removed.id).delete()
+        deleteTabStorage(removed.id)
 
         if (tabs.isEmpty()) {
             tabs.add(BrowserTab(id = nextTabId++, url = HOME_URL, title = "Trang chủ"))
@@ -884,7 +981,7 @@ class MainActivity : AppCompatActivity() {
             val status = when {
                 idx == activeTabIndex -> "[Đang mở]"
                 sessionCache.containsKey(tab.id) -> "[Chạy nền]"
-                else -> "[Ngủ RAM]"
+                else -> "[Đã lưu bộ nhớ]"
             }
 
             val info = TextView(this).apply {
@@ -1484,6 +1581,7 @@ class MainActivity : AppCompatActivity() {
                     if (tab.id == currentTabOrNull()?.id) {
                         prefs.edit().putString(KEY_LAST_URL, url).apply()
                     }
+                    saveTabsToDisk()
                 }
 
                 override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -1548,16 +1646,17 @@ class MainActivity : AppCompatActivity() {
                     tab?.hasLoadedOnce = true
                     if (session === this@MainActivity.session) {
                         progressBar.visibility = View.GONE
-                        scheduleHideSnapshot(160L)
-                        uiHandler.postDelayed({ captureCurrentTabSnapshot(tab) }, 500L)
+                        scheduleHideSnapshot(220L)
+                        uiHandler.postDelayed({ captureCurrentTabSnapshot(tab) }, 600L)
                     }
+                    saveTabsToDisk()
                 }
 
                 override fun onProgressChange(session: GeckoSession, progress: Int) {
                     if (session === this@MainActivity.session) {
                         progressBar.progress = progress
-                        if (progress >= 35) {
-                            scheduleHideSnapshot(180L)
+                        if (progress >= 65) {
+                            scheduleHideSnapshot(250L)
                         }
                         if (progress >= 100) {
                             progressBar.visibility = View.GONE
@@ -1570,6 +1669,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onTitleChange(session: GeckoSession, title: String?) {
                     val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTabOrNull() ?: return
                     tab.title = title?.takeIf { it.isNotBlank() } ?: "Tab mới"
+                    saveTabsToDisk()
                 }
 
                 override fun onExternalResponse(
@@ -1605,6 +1705,7 @@ class MainActivity : AppCompatActivity() {
         }
         currentTab().url = target
         currentTab().hasLoadedOnce = true
+        saveTabsToDisk()
         session?.loadUri(target)
     }
 
@@ -1725,6 +1826,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Thoát") { _, _ ->
                 val current = currentTabOrNull()
                 captureCurrentTabSnapshot(current)
+                saveTabsToDisk()
                 current?.url?.takeIf { it.isNotBlank() && it != "about:blank" }?.let {
                     prefs.edit().putString(KEY_LAST_URL, it).apply()
                 }
