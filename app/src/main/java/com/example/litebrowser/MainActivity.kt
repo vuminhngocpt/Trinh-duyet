@@ -30,6 +30,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -398,12 +399,11 @@ class MainActivity : AppCompatActivity() {
     private fun normalizeSiteUrl(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        val candidate = when {
+        return when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
             trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
-            else -> return null
+            else -> null
         }
-        return candidate
     }
 
     private fun showHomeSitesMenuDialog() {
@@ -623,12 +623,14 @@ class MainActivity : AppCompatActivity() {
         val etName = EditText(this).apply {
             hint = "Tên trang web (VD: Báo Mới)"
             setText(existing?.name.orEmpty())
-            singleLine = true
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT
         }
         val etSiteUrl = EditText(this).apply {
             hint = "URL (VD: https://baomoi.com)"
             setText(existing?.url ?: "https://")
-            singleLine = true
+            maxLines = 1
+            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
         }
         form.addView(etName)
         form.addView(etSiteUrl)
