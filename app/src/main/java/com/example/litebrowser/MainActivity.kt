@@ -46,6 +46,7 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -144,6 +145,9 @@ class MainActivity : AppCompatActivity() {
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
     private var activeSnapshotTabId: Long? = null
     private var activeSnapshotBitmap: Bitmap? = null
+
+    private val faviconCache = ConcurrentHashMap<String, Bitmap>()
+    private val faviconLoading = ConcurrentHashMap<String, Boolean>()
 
     private var activeTabIndex = 0
     private var nextTabId = 1L
@@ -445,6 +449,67 @@ class MainActivity : AppCompatActivity() {
     private fun snapshotFile(tabId: Long): File {
         val dir = File(filesDir, "tab_snapshots").apply { if (!exists()) mkdirs() }
         return File(dir, "tab_$tabId.jpg")
+    }
+
+    private fun faviconFile(host: String): File {
+        val dir = File(filesDir, "favicons").apply { if (!exists()) mkdirs() }
+        val safeName = host.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return File(dir, "$safeName.png")
+    }
+
+    private fun loadFavicon(url: String, target: ImageView) {
+        val host = runCatching { Uri.parse(url).host?.lowercase(Locale.US) }.getOrNull()
+        if (host.isNullOrBlank()) {
+            target.setImageResource(android.R.drawable.ic_menu_compass)
+            return
+        }
+
+        faviconCache[host]?.let { cached ->
+            if (!cached.isRecycled) {
+                target.setImageBitmap(cached)
+                return
+            }
+        }
+
+        target.setImageResource(android.R.drawable.ic_menu_compass)
+        if (faviconLoading.putIfAbsent(host, true) != null) return
+
+        downloadExecutor.execute {
+            var bmp: Bitmap? = null
+            try {
+                val diskFile = faviconFile(host)
+                if (diskFile.exists()) {
+                    bmp = BitmapFactory.decodeFile(diskFile.absolutePath)
+                }
+                if (bmp == null) {
+                    val iconUrl = "https://www.google.com/s2/favicons?sz=64&domain=${URLEncoder.encode(host, "UTF-8")}"
+                    val conn = (URL(iconUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6000
+                        readTimeout = 8000
+                        instanceFollowRedirects = true
+                    }
+                    conn.inputStream.use { input ->
+                        bmp = BitmapFactory.decodeStream(input)
+                    }
+                    conn.disconnect()
+                    bmp?.let { decoded ->
+                        FileOutputStream(diskFile).use { out ->
+                            decoded.compress(Bitmap.CompressFormat.PNG, 90, out)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                faviconLoading.remove(host)
+                val finalBmp = bmp
+                uiHandler.post {
+                    if (finalBmp != null && !finalBmp.isRecycled) {
+                        faviconCache[host] = finalBmp
+                        target.setImageBitmap(finalBmp)
+                    }
+                }
+            }
+        }
     }
 
     private fun captureCurrentTabSnapshot(tab: BrowserTab?) {
@@ -1076,36 +1141,78 @@ class MainActivity : AppCompatActivity() {
         tabsDialog?.dismiss()
 
         val dp = resources.displayMetrics.density
-        fun px(v: Int) = (v * dp).toInt()
+        fun px(v: Float) = (v * dp).toInt()
 
-        val scroll = ScrollView(this)
+        val panelBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = px(22f).toFloat()
+            setColor(Color.argb(246, 255, 255, 255))
+            setStroke(px(1.2f).coerceAtLeast(1), Color.argb(210, 224, 229, 236))
+        }
+
+        val rootCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = panelBg
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            setPadding(px(14f), px(14f), px(14f), px(10f))
+        }
+
+        val tvHeader = TextView(this).apply {
+            text = "Tabs (${tabs.size})"
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1A1C1E"))
+            setPadding(px(4f), 0, px(4f), px(10f))
+        }
+        rootCard.addView(tvHeader)
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(14), px(10), px(14), px(8))
         }
         scroll.addView(container)
+        rootCard.addView(scroll)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Tabs (${tabs.size}) • Nền: ${sessionCache.size}/${maxBackgroundSessionsForDevice()}")
-            .setView(scroll)
-            .setPositiveButton("Tab mới") { _, _ -> createNewTab(HOME_URL) }
-            .setNeutralButton("Giải phóng nền") { _, _ ->
-                trimBackgroundSessions(keepCount = 1)
-                Toast.makeText(this, "Đã giải phóng tab nền ít dùng.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Đóng", null)
+            .setView(rootCard)
             .create()
 
         tabs.forEachIndexed { idx, tab ->
+            val isActive = idx == activeTabIndex
+            val rowBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = px(15f).toFloat()
+                setColor(if (isActive) Color.parseColor("#F4F7FB") else Color.WHITE)
+                setStroke(
+                    px(1f).coerceAtLeast(1),
+                    if (isActive) Color.parseColor("#B8C9E8") else Color.parseColor("#E3E8EF")
+                )
+            }
+
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(px(10), px(8), px(4), px(8))
+                background = rowBg
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+                clipToOutline = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    elevation = px(2f).toFloat()
+                }
+                setPadding(px(10f), px(9f), px(6f), px(9f))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (idx < tabs.lastIndex) bottomMargin = px(6)
+                    if (idx < tabs.lastIndex) bottomMargin = px(8f)
                 }
                 setOnClickListener {
                     dialog.dismiss()
@@ -1113,26 +1220,72 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val status = when {
-                idx == activeTabIndex -> "[Đang mở]"
-                sessionCache.containsKey(tab.id) -> "[Chạy nền]"
-                else -> "[Đã lưu bộ nhớ]"
+            val faviconFrame = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(px(34f), px(34f)).apply {
+                    rightMargin = px(10f)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#F1F3F4"))
+                    setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#DFE3E8"))
+                }
             }
 
-            val info = TextView(this).apply {
-                text = "$status ${idx + 1}. ${tab.title.take(34)}\n${tab.url}"
-                textSize = 13f
-                maxLines = 3
+            val ivLogo = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                val pad = px(6f)
+                setPadding(pad, pad, pad, pad)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            faviconFrame.addView(ivLogo)
+            loadFavicon(tab.url, ivLogo)
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
+            val statusPrefix = if (isActive) "[Đang mở] " else ""
+            val tvTitle = TextView(this).apply {
+                text = "$statusPrefix${idx + 1}. ${tab.title.take(38)}"
+                textSize = 13.5f
+                setTypeface(typeface, if (isActive) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor("#1A1C1E"))
+                maxLines = 1
+            }
+
+            val urlScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = px(2f) }
+            }
+
+            val tvUrl = TextView(this).apply {
+                text = tab.url
+                textSize = 12f
+                setTextColor(Color.parseColor("#5F6368"))
+                maxLines = 1
+                setSingleLine(true)
+            }
+            urlScroll.addView(tvUrl)
+
+            textCol.addView(tvTitle)
+            textCol.addView(urlScroll)
+
             val btnCloseTab = TextView(this).apply {
                 text = "✕"
-                textSize = 16f
+                textSize = 15f
                 setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#5F6368"))
                 gravity = Gravity.CENTER
-                minWidth = px(40)
-                setPadding(px(10), px(6), px(10), px(6))
+                minWidth = px(36f)
+                setPadding(px(8f), px(6f), px(8f), px(6f))
                 contentDescription = "Đóng tab ${idx + 1}"
                 setOnClickListener {
                     dialog.dismiss()
@@ -1143,11 +1296,62 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            row.addView(info)
+            row.addView(faviconFrame)
+            row.addView(textCol)
             row.addView(btnCloseTab)
             container.addView(row)
         }
 
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, px(12f), 0, px(2f))
+        }
+
+        fun makeActionBtn(label: String, isPrimary: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (isPrimary) Color.WHITE else Color.parseColor("#1A73E8"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = px(12f).toFloat()
+                if (isPrimary) {
+                    setColor(Color.parseColor("#1A73E8"))
+                } else {
+                    setColor(Color.parseColor("#F1F5FB"))
+                    setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#D5E1F5"))
+                }
+            }
+            setPadding(px(12f), px(8f), px(12f), px(8f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = px(8f) }
+            setOnClickListener { onClick() }
+        }
+
+        actionBar.addView(makeActionBtn("Giải phóng nền", false) {
+            trimBackgroundSessions(keepCount = 1)
+            Toast.makeText(this, "Đã giải phóng tab nền ít dùng.", Toast.LENGTH_SHORT).show()
+        })
+        actionBar.addView(makeActionBtn("Tab mới", true) {
+            dialog.dismiss()
+            createNewTab(HOME_URL)
+        })
+        rootCard.addView(actionBar)
+
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    dialog.window?.decorView?.setRenderEffect(
+                        RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP)
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
         dialog.setOnDismissListener {
             if (tabsDialog === dialog) tabsDialog = null
         }
