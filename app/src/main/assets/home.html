@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Trang chủ - Lite Browser</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #1a1c1e;
+      --muted: #5f6368;
+      --border: #e3e8ef;
+      --accent: #1a73e8;
+      --danger: #e04343;
+      --danger-bg: #fff2f2;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 20px 16px 36px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .brand {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+    }
+    .actions-top {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.danger-soft {
+      background: var(--danger-bg);
+      border-color: #ffd6d6;
+      color: var(--danger);
+    }
+    .search-box {
+      display: flex;
+      gap: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 6px 8px 6px 14px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      margin-bottom: 20px;
+    }
+    .search-box input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-size: 15px;
+      background: transparent;
+      color: var(--text);
+    }
+    .section-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin: 0 0 12px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .tile {
+      position: relative;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 8px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      cursor: pointer;
+    }
+    .icon-wrap {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      background: #f1f5fb;
+      border: 1px solid #e1e8f2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      margin-bottom: 8px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .icon-wrap img {
+      width: 28px;
+      height: 28px;
+      object-fit: contain;
+    }
+    .tile-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.25;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tile-controls {
+      display: none;
+      gap: 4px;
+      margin-top: 8px;
+      width: 100%;
+      justify-content: center;
+    }
+    body.editing .tile-controls {
+      display: flex;
+    }
+    .tile-controls button {
+      padding: 4px 7px;
+      font-size: 11px;
+      border-radius: 8px;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.42);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 20;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 380px;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+    }
+    .modal h3 { margin: 0 0 12px; font-size: 17px; }
+    .field { margin-bottom: 12px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .field input {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">Menu Việt Nam</div>
+    <div class="actions-top">
+      <button id="btnToggleEdit" type="button">Sửa</button>
+      <button id="btnOpenAdd" class="primary" type="button">+ Thêm</button>
+    </div>
+  </div>
+
+  <form class="search-box" id="searchForm">
+    <input id="searchInput" type="search" placeholder="Nhập địa chỉ web hoặc từ khóa..." autocomplete="off" />
+    <button class="primary" type="submit">Đi</button>
+  </form>
+
+  <div class="section-title">Trang web phổ biến</div>
+  <div class="grid" id="sitesGrid"></div>
+
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <h3 id="modalTitle">Thêm trang web</h3>
+      <div class="field">
+        <label for="siteName">Tên hiển thị</label>
+        <input id="siteName" type="text" placeholder="Ví dụ: VnExpress" />
+      </div>
+      <div class="field">
+        <label for="siteUrl">Địa chỉ (URL)</label>
+        <input id="siteUrl" type="text" placeholder="https://vnexpress.net" />
+      </div>
+      <div class="modal-actions">
+        <button id="btnCancelModal" type="button">Hủy</button>
+        <button id="btnSaveModal" class="primary" type="button">Lưu</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "lite_browser_vn_sites_v1";
+    const DEFAULT_SITES = [
+      { id: "vnexpress", name: "VnExpress", url: "https://vnexpress.net" },
+      { id: "tuoitre", name: "Tuổi Trẻ", url: "https://tuoitre.vn" },
+      { id: "dantri", name: "Dân Trí", url: "https://dantri.com.vn" },
+      { id: "thanhnien", name: "Thanh Niên", url: "https://thanhnien.vn" },
+      { id: "youtube", name: "YouTube", url: "https://m.youtube.com" },
+      { id: "facebook", name: "Facebook", url: "https://m.facebook.com" },
+      { id: "tiktok", name: "TikTok", url: "https://www.tiktok.com" },
+      { id: "shopee", name: "Shopee", url: "https://shopee.vn" },
+      { id: "lazada", name: "Lazada", url: "https://www.lazada.vn" },
+      { id: "baomoi", name: "Báo Mới", url: "https://baomoi.com" },
+      { id: "cafef", name: "CafeF", url: "https://cafef.vn" },
+      { id: "github", name: "GitHub", url: "https://github.com" }
+    ];
+
+    let sites = [];
+    let editingIndex = -1;
+    let isEditMode = false;
+
+    function normalizeUrl(raw) {
+      const val = (raw || "").trim();
+      if (!val) return "";
+      if (/^https?:\/\//i.test(val)) return val;
+      if (val.includes(".") && !val.includes(" ")) return "https://" + val;
+      return "https://duckduckgo.com/?q=" + encodeURIComponent(val);
+    }
+
+    function getHost(url) {
+      try { return new URL(url).hostname; } catch (_) { return ""; }
+    }
+
+    function loadSites() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            sites = parsed;
+            return;
+          }
+        }
+      } catch (_) {}
+      sites = DEFAULT_SITES.slice();
+      saveSites();
+    }
+
+    function saveSites() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sites)); } catch (_) {}
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById("sitesGrid");
+      grid.innerHTML = "";
+      sites.forEach((site, idx) => {
+        const tile = document.createElement("div");
+        tile.className = "tile";
+
+        const iconWrap = document.createElement("div");
+        iconWrap.className = "icon-wrap";
+        const host = getHost(site.url);
+        if (host) {
+          const img = document.createElement("img");
+          img.src = "https://www.google.com/s2/favicons?sz=64&domain=" + encodeURIComponent(host);
+          img.alt = site.name;
+          img.onerror = () => {
+            img.remove();
+            iconWrap.textContent = (site.name || "?").slice(0, 2).toUpperCase();
+          };
+          iconWrap.appendChild(img);
+        } else {
+          iconWrap.textContent = (site.name || "?").slice(0, 2).toUpperCase();
+        }
+
+        const title = document.createElement("div");
+        title.className = "tile-title";
+        title.textContent = site.name;
+
+        const controls = document.createElement("div");
+        controls.className = "tile-controls";
+
+        const btnEdit = document.createElement("button");
+        btnEdit.type = "button";
+        btnEdit.textContent = "Sửa";
+        btnEdit.onclick = (e) => { e.stopPropagation(); openModal(idx); };
+
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "danger-soft";
+        btnDel.textContent = "Xóa";
+        btnDel.onclick = (e) => {
+          e.stopPropagation();
+          sites.splice(idx, 1);
+          saveSites();
+          renderGrid();
+        };
+
+        controls.appendChild(btnEdit);
+        controls.appendChild(btnDel);
+
+        tile.appendChild(iconWrap);
+        tile.appendChild(title);
+        tile.appendChild(controls);
+
+        tile.onclick = () => {
+          if (isEditMode) return;
+          const target = normalizeUrl(site.url);
+          if (target) window.location.href = target;
+        };
+
+        grid.appendChild(tile);
+      });
+    }
+
+    function openModal(index) {
+      editingIndex = index;
+      const backdrop = document.getElementById("modalBackdrop");
+      const titleEl = document.getElementById("modalTitle");
+      const nameInput = document.getElementById("siteName");
+      const urlInput = document.getElementById("siteUrl");
+
+      if (index >= 0 && sites[index]) {
+        titleEl.textContent = "Sửa trang web";
+        nameInput.value = sites[index].name;
+        urlInput.value = sites[index].url;
+      } else {
+        titleEl.textContent = "Thêm trang web";
+        nameInput.value = "";
+        urlInput.value = "https://";
+      }
+      backdrop.classList.add("open");
+      nameInput.focus();
+    }
+
+    function closeModal() {
+      document.getElementById("modalBackdrop").classList.remove("open");
+      editingIndex = -1;
+    }
+
+    document.getElementById("btnToggleEdit").onclick = (e) => {
+      isEditMode = !isEditMode;
+      document.body.classList.toggle("editing", isEditMode);
+      e.target.textContent = isEditMode ? "Xong" : "Sửa";
+    };
+    document.getElementById("btnOpenAdd").onclick = () => openModal(-1);
+    document.getElementById("btnCancelModal").onclick = closeModal;
+    document.getElementById("btnSaveModal").onclick = () => {
+      const name = document.getElementById("siteName").value.trim();
+      const url = normalizeUrl(document.getElementById("siteUrl").value);
+      if (!name || !url) return;
+      if (editingIndex >= 0 && sites[editingIndex]) {
+        sites[editingIndex] = { ...sites[editingIndex], name, url };
+      } else {
+        sites.push({ id: "custom_" + Date.now(), name, url });
+      }
+      saveSites();
+      renderGrid();
+      closeModal();
+    };
+
+    document.getElementById("searchForm").onsubmit = (e) => {
+      e.preventDefault();
+      const target = normalizeUrl(document.getElementById("searchInput").value);
+      if (target) window.location.href = target;
+    };
+
+    loadSites();
+    renderGrid();
+  </script>
+</body>
+</html>
