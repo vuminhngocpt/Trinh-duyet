@@ -15,6 +15,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -1999,12 +2001,20 @@ class MainActivity : AppCompatActivity() {
             12 to "Thoát ứng dụng"
         )
 
-        val cornerRadius = px(18f).toFloat()
-        val containerBg = GradientDrawable().apply {
+        val cornerRadius = px(20f).toFloat()
+        val strokePx = px(1.5f).coerceAtLeast(1)
+
+        val containerBg = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.argb(238, 255, 255, 255),
+                Color.argb(216, 245, 248, 252),
+                Color.argb(232, 255, 255, 255)
+            )
+        ).apply {
             shape = GradientDrawable.RECTANGLE
             this.cornerRadius = cornerRadius
-            setColor(Color.parseColor("#1B1D20"))
-            setStroke(px(1f), Color.parseColor("#3C4043"))
+            setStroke(strokePx, Color.argb(210, 255, 255, 255))
         }
 
         val container = LinearLayout(this).apply {
@@ -2016,20 +2026,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         val popupWidth = (resources.displayMetrics.widthPixels * 0.68f).toInt()
-        val animatedRows = mutableListOf<Pair<View, GradientDrawable>>()
+        val animatedRows = mutableListOf<Triple<View, GradientDrawable, Boolean>>()
         val exitRedColor = Color.parseColor(EXIT_RED_COLOR)
+        val liquidTextColor = Color.parseColor("#1A1C1E")
 
         items.forEachIndexed { index, (id, label) ->
             val isExitItem = id == 12
             val itemBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 this.cornerRadius = px(14f).toFloat()
-                setColor(Color.parseColor("#24262A"))
-                setStroke(
-                    px(1f),
-                    if (isExitItem) Color.argb(140, 255, 82, 82)
-                    else Color.argb(40, 154, 160, 166)
-                )
+                if (isExitItem) {
+                    setColor(Color.argb(210, 42, 24, 28))
+                    setStroke(px(1f), Color.argb(160, 255, 82, 82))
+                } else {
+                    setColor(Color.argb(185, 255, 255, 255))
+                    setStroke(strokePx, Color.argb(190, 255, 255, 255))
+                }
             }
 
             val row = TextView(this).apply {
@@ -2037,7 +2049,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 14f
                 minHeight = px(44f)
                 gravity = Gravity.CENTER_VERTICAL
-                setTextColor(if (isExitItem) exitRedColor else Color.parseColor("#E8EAED"))
+                setTextColor(if (isExitItem) exitRedColor else liquidTextColor)
                 setPadding(px(14f), px(10f), px(14f), px(10f))
                 background = itemBg
                 translationX = -px(24f).toFloat()
@@ -2064,7 +2076,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             container.addView(row)
-            animatedRows.add(row to itemBg)
+            animatedRows.add(Triple(row, itemBg, isExitItem))
         }
 
         val scroll = ScrollView(this).apply {
@@ -2108,6 +2120,15 @@ class MainActivity : AppCompatActivity() {
         val popupHeight = container.measuredHeight
             .coerceIn(minReasonableHeight.coerceAtLeast(px(220f)), maxAvailableHeight)
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                window.decorView.setRenderEffect(
+                    RenderEffect.createBlurEffect(10f, 10f, Shader.TileMode.CLAMP)
+                )
+            } catch (_: Exception) {
+            }
+        }
+
         val animStyleRes = resources.getIdentifier("BrowserPopupMenuAnim", "style", packageName)
         val popup = PopupWindow(scroll, popupWidth, popupHeight, true).apply {
             if (animStyleRes != 0) {
@@ -2115,14 +2136,20 @@ class MainActivity : AppCompatActivity() {
             }
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isClippingEnabled = true
-            elevation = 0f
+            elevation = px(10f).toFloat()
             setOnDismissListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try {
+                        window.decorView.setRenderEffect(null)
+                    } catch (_: Exception) {
+                    }
+                }
                 if (activePopup === this) activePopup = null
             }
         }
         activePopup = popup
 
-        animatedRows.forEach { (row, _) ->
+        animatedRows.forEach { (row, _, _) ->
             val id = row.tag as Int
             row.setOnClickListener {
                 popup.dismiss()
@@ -2159,8 +2186,7 @@ class MainActivity : AppCompatActivity() {
 
         popup.showAtLocation(rootLayout, Gravity.NO_GRAVITY, xPos, yPos)
 
-        animatedRows.forEachIndexed { i, (row, bg) ->
-            val isExitItem = row.tag == 12
+        animatedRows.forEachIndexed { i, (row, bg, isExitItem) ->
             val startDelay = i * 24L
             row.animate()
                 .translationX(0f)
@@ -2168,20 +2194,25 @@ class MainActivity : AppCompatActivity() {
                 .setDuration(200L)
                 .start()
 
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                this.startDelay = startDelay + 30L
-                duration = 240L
-                addUpdateListener { anim ->
-                    val t = anim.animatedValue as Float
-                    if (isExitItem) {
-                        val alpha = (140 + (115 * t)).toInt().coerceIn(0, 255)
-                        bg.setStroke(px(1f).coerceAtLeast(1), Color.argb(alpha, 255, 82, 82))
-                    } else {
-                        val alpha = (40 + (200 * t)).toInt().coerceIn(0, 255)
-                        bg.setStroke(px(1f).coerceAtLeast(1), Color.argb(alpha, 154, 160, 166))
+            if (!isExitItem) {
+                ValueAnimator.ofFloat(0f, 1f).apply {
+                    this.startDelay = startDelay + 30L
+                    duration = 320L
+                    addUpdateListener { anim ->
+                        val t = anim.animatedValue as Float
+                        val alpha = (150 + (105 * t)).toInt().coerceIn(0, 255)
+                        bg.setStroke(strokePx, Color.argb(alpha, 255, 255, 255))
+                        bg.setColor(
+                            Color.argb(
+                                (175 + (45 * t)).toInt().coerceIn(0, 255),
+                                255,
+                                255,
+                                255
+                            )
+                        )
                     }
+                    start()
                 }
-                start()
             }
         }
     }
