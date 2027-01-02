@@ -97,10 +97,16 @@ class MainActivity : AppCompatActivity() {
     private data class BrowserTab(
         val id: Long,
         var url: String = HOME_URL,
-        var title: String = "Tab mới",
+        var title: String = "Trang chủ",
         var isDesktopMode: Boolean = false,
         var lastUsedAt: Long = SystemClock.elapsedRealtime(),
         var hasLoadedOnce: Boolean = false
+    )
+
+    private data class HomeSite(
+        val id: String,
+        var name: String,
+        var url: String
     )
 
     private data class DownloadItem(
@@ -139,9 +145,11 @@ class MainActivity : AppCompatActivity() {
     private var lastResumeRecoveryAt = 0L
     private var tabsDialog: AlertDialog? = null
     private var exitDialog: AlertDialog? = null
+    private var homeSitesDialog: AlertDialog? = null
     private var activePopup: PopupWindow? = null
 
     private val tabs = mutableListOf<BrowserTab>()
+    private val homeSites = mutableListOf<HomeSite>()
     private val sessionCache = LinkedHashMap<Long, GeckoSession>()
     private var activeSnapshotTabId: Long? = null
     private var activeSnapshotBitmap: Bitmap? = null
@@ -188,11 +196,11 @@ class MainActivity : AppCompatActivity() {
         val current = session ?: return@Runnable
         val tab = currentTabOrNull() ?: return@Runnable
         val savedUrl = prefs.getString(KEY_LAST_URL, tab.url).orEmpty()
-        if (savedUrl.startsWith("http") &&
+        if (isSupportedUrl(savedUrl) &&
             (etUrl.text.toString() == "about:blank" || tab.url == "about:blank")
         ) {
             tab.url = savedUrl
-            etUrl.setText(savedUrl)
+            etUrl.setText(toDisplayUrl(savedUrl))
             try {
                 current.loadUri(savedUrl)
             } catch (_: Exception) {
@@ -210,12 +218,29 @@ class MainActivity : AppCompatActivity() {
     private var lastBarToggleTime = 0L
 
     companion object {
-        const val HOME_URL = "https://www.google.com"
+        const val HOME_URL = "resource://android/assets/home.html"
+        private const val HOME_DISPLAY_URL = "lite://home"
         private const val PREFS_NAME = "LiteBrowserPrefs"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_LAST_URL = "last_url"
+        private const val KEY_HOME_SITES = "home_sites_vn"
         private const val REQUEST_STORAGE_PERMISSION = 1001
         private const val EXIT_RED_COLOR = "#FF5252"
+
+        private val DEFAULT_VN_SITES = listOf(
+            HomeSite("vnexpress", "VnExpress", "https://vnexpress.net"),
+            HomeSite("tuoitre", "Tuổi Trẻ", "https://tuoitre.vn"),
+            HomeSite("dantri", "Dân Trí", "https://dantri.com.vn"),
+            HomeSite("thanhnien", "Thanh Niên", "https://thanhnien.vn"),
+            HomeSite("youtube", "YouTube", "https://m.youtube.com"),
+            HomeSite("facebook", "Facebook", "https://m.facebook.com"),
+            HomeSite("tiktok", "TikTok", "https://www.tiktok.com"),
+            HomeSite("shopee", "Shopee", "https://shopee.vn"),
+            HomeSite("lazada", "Lazada", "https://www.lazada.vn"),
+            HomeSite("baomoi", "Báo Mới", "https://baomoi.com"),
+            HomeSite("cafef", "CafeF", "https://cafef.vn"),
+            HomeSite("github", "GitHub", "https://github.com")
+        )
 
         @Volatile
         private var runtimeInstance: GeckoRuntime? = null
@@ -234,6 +259,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isHomeUrl(url: String?): Boolean =
+        url == HOME_URL ||
+            url == HOME_DISPLAY_URL ||
+            url?.startsWith("resource://android/assets/home.html") == true
+
+    private fun isSupportedUrl(url: String?): Boolean =
+        !url.isNullOrBlank() &&
+            (url.startsWith("http://") || url.startsWith("https://") || isHomeUrl(url))
+
+    private fun toDisplayUrl(url: String): String =
+        if (isHomeUrl(url)) HOME_DISPLAY_URL else url
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -245,6 +282,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        loadHomeSites()
         getRuntime(this)
 
         rootLayout = findViewById(R.id.rootLayout)
@@ -307,11 +345,314 @@ class MainActivity : AppCompatActivity() {
         if (!restored) {
             val savedStateUrl = savedInstanceState?.getString(KEY_LAST_URL)
             val initialUrl = listOfNotNull(savedStateUrl, prefs.getString(KEY_LAST_URL, null), HOME_URL)
-                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                .firstOrNull { isSupportedUrl(it) }
                 ?: HOME_URL
             tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
         }
         switchToTab(activeTabIndex.coerceIn(0, tabs.lastIndex))
+    }
+
+    private fun loadHomeSites() {
+        homeSites.clear()
+        val raw = prefs.getString(KEY_HOME_SITES, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name").trim()
+                    val url = obj.optString("url").trim()
+                    if (name.isNotEmpty() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                        homeSites.add(
+                            HomeSite(
+                                id = obj.optString("id", "site_$i"),
+                                name = name,
+                                url = url
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (homeSites.isEmpty()) {
+            homeSites.addAll(DEFAULT_VN_SITES.map { it.copy() })
+            saveHomeSites()
+        }
+    }
+
+    private fun saveHomeSites() {
+        val arr = JSONArray()
+        homeSites.forEach { site ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", site.id)
+                    put("name", site.name)
+                    put("url", site.url)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_HOME_SITES, arr.toString()).apply()
+    }
+
+    private fun normalizeSiteUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val candidate = when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+            else -> return null
+        }
+        return candidate
+    }
+
+    private fun showHomeSitesMenuDialog() {
+        homeSitesDialog?.dismiss()
+
+        val dp = resources.displayMetrics.density
+        fun px(v: Float) = (v * dp).toInt()
+
+        val panelBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = px(22f).toFloat()
+            setColor(Color.argb(248, 255, 255, 255))
+            setStroke(px(1.2f).coerceAtLeast(1), Color.argb(210, 224, 229, 236))
+        }
+
+        val rootCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = panelBg
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            setPadding(px(14f), px(14f), px(14f), px(12f))
+        }
+
+        val tvHeader = TextView(this).apply {
+            text = "Menu trang web VN (${homeSites.size})"
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1A1C1E"))
+            setPadding(px(4f), 0, px(4f), px(10f))
+        }
+        rootCard.addView(tvHeader)
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(listContainer)
+        rootCard.addView(scroll)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(rootCard)
+            .create()
+
+        fun rebuildList() {
+            listContainer.removeAllViews()
+            tvHeader.text = "Menu trang web VN (${homeSites.size})"
+
+            homeSites.forEachIndexed { idx, site ->
+                val rowBg = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = px(15f).toFloat()
+                    setColor(Color.WHITE)
+                    setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#E3E8EF"))
+                }
+
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rowBg
+                    setPadding(px(10f), px(8f), px(8f), px(8f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (idx < homeSites.lastIndex) bottomMargin = px(8f)
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        loadUrlOrSearch(site.url)
+                    }
+                }
+
+                val ivLogo = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = LinearLayout.LayoutParams(px(28f), px(28f)).apply {
+                        rightMargin = px(10f)
+                    }
+                }
+                loadFavicon(site.url, ivLogo)
+
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+
+                val tvName = TextView(this).apply {
+                    text = site.name
+                    textSize = 13.5f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#1A1C1E"))
+                    maxLines = 1
+                }
+                val tvUrl = TextView(this).apply {
+                    text = site.url
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor("#5F6368"))
+                    maxLines = 1
+                }
+                textCol.addView(tvName)
+                textCol.addView(tvUrl)
+
+                val btnEdit = TextView(this).apply {
+                    text = "Sửa"
+                    textSize = 12f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#1A73E8"))
+                    setPadding(px(8f), px(5f), px(8f), px(5f))
+                    setOnClickListener {
+                        showAddOrEditSiteDialog(editIndex = idx) {
+                            rebuildList()
+                        }
+                    }
+                }
+
+                val btnDelete = TextView(this).apply {
+                    text = "Xóa"
+                    textSize = 12f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor(EXIT_RED_COLOR))
+                    setPadding(px(8f), px(5f), px(4f), px(5f))
+                    setOnClickListener {
+                        homeSites.removeAt(idx)
+                        saveHomeSites()
+                        rebuildList()
+                    }
+                }
+
+                row.addView(ivLogo)
+                row.addView(textCol)
+                row.addView(btnEdit)
+                row.addView(btnDelete)
+                listContainer.addView(row)
+            }
+        }
+
+        rebuildList()
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, px(12f), 0, 0)
+        }
+
+        fun makeBtn(label: String, isPrimary: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (isPrimary) Color.WHITE else Color.parseColor("#1A73E8"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = px(12f).toFloat()
+                if (isPrimary) {
+                    setColor(Color.parseColor("#1A73E8"))
+                } else {
+                    setColor(Color.parseColor("#F1F5FB"))
+                    setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#D5E1F5"))
+                }
+            }
+            setPadding(px(12f), px(8f), px(12f), px(8f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = px(8f) }
+            setOnClickListener { onClick() }
+        }
+
+        footer.addView(makeBtn("Mặc định VN", false) {
+            homeSites.clear()
+            homeSites.addAll(DEFAULT_VN_SITES.map { it.copy() })
+            saveHomeSites()
+            rebuildList()
+            Toast.makeText(this, "Đã khôi phục danh sách VN mặc định.", Toast.LENGTH_SHORT).show()
+        })
+        footer.addView(makeBtn("+ Thêm", true) {
+            showAddOrEditSiteDialog(editIndex = -1) {
+                rebuildList()
+            }
+        })
+        rootCard.addView(footer)
+
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    dialog.window?.decorView?.setRenderEffect(
+                        RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP)
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
+        dialog.setOnDismissListener {
+            if (homeSitesDialog === dialog) homeSitesDialog = null
+        }
+        homeSitesDialog = dialog
+        dialog.show()
+    }
+
+    private fun showAddOrEditSiteDialog(editIndex: Int, onSaved: () -> Unit) {
+        val existing = homeSites.getOrNull(editIndex)
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(20), px(14), px(20), px(4))
+        }
+
+        val etName = EditText(this).apply {
+            hint = "Tên trang web (VD: Báo Mới)"
+            setText(existing?.name.orEmpty())
+            singleLine = true
+        }
+        val etSiteUrl = EditText(this).apply {
+            hint = "URL (VD: https://baomoi.com)"
+            setText(existing?.url ?: "https://")
+            singleLine = true
+        }
+        form.addView(etName)
+        form.addView(etSiteUrl)
+
+        AlertDialog.Builder(this)
+            .setTitle(if (existing != null) "Sửa trang web" else "Thêm trang web")
+            .setView(form)
+            .setPositiveButton("Lưu") { _, _ ->
+                val name = etName.text.toString().trim()
+                val url = normalizeSiteUrl(etSiteUrl.text.toString())
+                if (name.isEmpty() || url == null) {
+                    Toast.makeText(this, "Vui lòng nhập tên và URL hợp lệ.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (existing != null) {
+                    homeSites[editIndex] = existing.copy(name = name, url = url)
+                } else {
+                    homeSites.add(HomeSite(id = "custom_${System.currentTimeMillis()}", name = name, url = url))
+                }
+                saveHomeSites()
+                onSaved()
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
     }
 
     private fun tabStateFile(): File {
@@ -359,7 +700,8 @@ class MainActivity : AppCompatActivity() {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optLong("id", (i + 1).toLong())
-                val url = obj.optString("url", HOME_URL).takeIf { it.startsWith("http") } ?: HOME_URL
+                val rawUrl = obj.optString("url", HOME_URL)
+                val url = rawUrl.takeIf { isSupportedUrl(it) } ?: HOME_URL
                 val title = obj.optString("title", "Tab mới")
                 val desktop = obj.optBoolean("desktop", false)
                 val loaded = obj.optBoolean("loaded", false)
@@ -458,6 +800,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadFavicon(url: String, target: ImageView) {
+        if (isHomeUrl(url)) {
+            target.setImageResource(android.R.drawable.ic_menu_compass)
+            return
+        }
         val host = runCatching { Uri.parse(url).host?.lowercase(Locale.US) }.getOrNull()
         if (host.isNullOrBlank()) {
             target.setImageResource(android.R.drawable.ic_menu_compass)
@@ -666,7 +1012,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         val url = tabs.getOrNull(activeTabIndex)?.url
-        if (!url.isNullOrBlank() && url != "about:blank") {
+        if (isSupportedUrl(url) && !isHomeUrl(url)) {
             outState.putString(KEY_LAST_URL, url)
             prefs.edit().putString(KEY_LAST_URL, url).apply()
         }
@@ -684,7 +1030,7 @@ class MainActivity : AppCompatActivity() {
         saveTabsToDisk()
         session?.setActive(false)
         val url = tab?.url
-        if (!url.isNullOrBlank() && url != "about:blank") {
+        if (isSupportedUrl(url) && !isHomeUrl(url)) {
             prefs.edit().putString(KEY_LAST_URL, url).apply()
         }
     }
@@ -708,10 +1054,10 @@ class MainActivity : AppCompatActivity() {
         showSnapshotOverlay(tab.id)
 
         val savedUrl = prefs.getString(KEY_LAST_URL, tab.url)
-            ?.takeIf { it.startsWith("http") }
+            ?.takeIf { isSupportedUrl(it) }
             ?: tab.url
-        if (savedUrl.startsWith("http") && etUrl.text.toString() == "about:blank") {
-            etUrl.setText(savedUrl)
+        if (isSupportedUrl(savedUrl) && etUrl.text.toString() == "about:blank") {
+            etUrl.setText(toDisplayUrl(savedUrl))
         }
 
         val fromStop = pendingSurfaceRecovery
@@ -757,11 +1103,14 @@ class MainActivity : AppCompatActivity() {
             freshSession.setActive(true)
             geckoView.setSession(freshSession)
 
-            val targetUrl = prefs.getString(KEY_LAST_URL, tab.url)
-                ?.takeIf { it.startsWith("http") } ?: tab.url
+            val targetUrl = if (isHomeUrl(tab.url)) {
+                HOME_URL
+            } else {
+                prefs.getString(KEY_LAST_URL, tab.url)?.takeIf { isSupportedUrl(it) } ?: tab.url
+            }
             tab.url = targetUrl
             tab.hasLoadedOnce = true
-            etUrl.setText(targetUrl)
+            etUrl.setText(toDisplayUrl(targetUrl))
 
             showSnapshotOverlay(tab.id)
             freshSession.loadUri(targetUrl)
@@ -814,7 +1163,7 @@ class MainActivity : AppCompatActivity() {
         val activeTab = currentTabOrNull() ?: return
         val runtime = getRuntime(this)
         val candidates = tabs
-            .filter { it.id != activeTab.id && it.url.startsWith("http") }
+            .filter { it.id != activeTab.id && isSupportedUrl(it.url) }
             .sortedByDescending { it.lastUsedAt }
 
         for (bgTab in candidates) {
@@ -1022,7 +1371,7 @@ class MainActivity : AppCompatActivity() {
 
         showSnapshotOverlay(tab.id)
         resetChromeBarsImmediate()
-        etUrl.setText(tab.url)
+        etUrl.setText(toDisplayUrl(tab.url))
         canGoBack = false
         canGoForward = false
 
@@ -1104,7 +1453,7 @@ class MainActivity : AppCompatActivity() {
             BrowserTab(
                 id = nextTabId++,
                 url = url,
-                title = "Tab mới",
+                title = if (isHomeUrl(url)) "Trang chủ" else "Tab mới",
                 lastUsedAt = SystemClock.elapsedRealtime()
             )
         )
@@ -1267,7 +1616,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val tvUrl = TextView(this).apply {
-                text = tab.url
+                text = toDisplayUrl(tab.url)
                 textSize = 12f
                 setTextColor(Color.parseColor("#5F6368"))
                 maxLines = 1
@@ -1290,7 +1639,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     dialog.dismiss()
                     closeTab(idx)
-                    if (tabs.size > 1 || tabs.firstOrNull()?.url != HOME_URL) {
+                    if (tabs.size > 1 || !isHomeUrl(tabs.firstOrNull()?.url)) {
                         showTabsDialog()
                     }
                 }
@@ -1914,9 +2263,9 @@ class MainActivity : AppCompatActivity() {
                     tab.url = url
                     tab.lastUsedAt = SystemClock.elapsedRealtime()
                     if (session === this@MainActivity.session && !etUrl.hasFocus()) {
-                        etUrl.setText(url)
+                        etUrl.setText(toDisplayUrl(url))
                     }
-                    if (tab.id == currentTabOrNull()?.id) {
+                    if (tab.id == currentTabOrNull()?.id && !isHomeUrl(url)) {
                         prefs.edit().putString(KEY_LAST_URL, url).apply()
                     }
                     saveTabsToDisk()
@@ -1939,7 +2288,7 @@ class MainActivity : AppCompatActivity() {
                     request: GeckoSession.NavigationDelegate.LoadRequest
                 ): GeckoResult<AllowOrDeny>? {
                     val uri = request.uri
-                    if (uri.startsWith("http://") || uri.startsWith("https://")) {
+                    if (uri.startsWith("http://") || uri.startsWith("https://") || isHomeUrl(uri)) {
                         return GeckoResult.fromValue(AllowOrDeny.ALLOW)
                     }
                     return try {
@@ -1972,7 +2321,7 @@ class MainActivity : AppCompatActivity() {
                     tab.url = url
                     if (session === this@MainActivity.session) {
                         if (!etUrl.hasFocus()) {
-                            etUrl.setText(url)
+                            etUrl.setText(toDisplayUrl(url))
                         }
                         progressBar.progress = 0
                         progressBar.visibility = View.VISIBLE
@@ -2006,7 +2355,11 @@ class MainActivity : AppCompatActivity() {
             contentDelegate = object : GeckoSession.ContentDelegate {
                 override fun onTitleChange(session: GeckoSession, title: String?) {
                     val tab = tabs.firstOrNull { sessionCache[it.id] === session } ?: currentTabOrNull() ?: return
-                    tab.title = title?.takeIf { it.isNotBlank() } ?: "Tab mới"
+                    tab.title = if (isHomeUrl(tab.url)) {
+                        "Trang chủ"
+                    } else {
+                        title?.takeIf { it.isNotBlank() } ?: "Tab mới"
+                    }
                     saveTabsToDisk()
                 }
 
@@ -2030,7 +2383,8 @@ class MainActivity : AppCompatActivity() {
     private fun loadUrlOrSearch(input: String) {
         if (input.isEmpty()) return
         val target = when {
-            input.startsWith("http://") || input.startsWith("https://") -> input
+            input == HOME_DISPLAY_URL -> HOME_URL
+            input.startsWith("http://") || input.startsWith("https://") || isHomeUrl(input) -> input
             input.contains(".") && !input.contains(" ") -> "https://$input"
             else -> {
                 val query = try {
@@ -2038,18 +2392,23 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: UnsupportedEncodingException) {
                     input
                 }
-                "https://www.google.com/search?q=$query"
+                "https://duckduckgo.com/?q=$query"
             }
         }
-        currentTab().url = target
-        currentTab().hasLoadedOnce = true
+        val tab = currentTab()
+        tab.url = target
+        tab.hasLoadedOnce = true
+        etUrl.setText(toDisplayUrl(target))
         saveTabsToDisk()
         session?.loadUri(target)
     }
 
     private fun translateCurrentPage() {
         val url = currentTab().url
-        if (url.isEmpty()) return
+        if (url.isEmpty() || isHomeUrl(url)) {
+            Toast.makeText(this, "Trang chủ đã dùng Tiếng Việt.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (url.contains("translate.google.com")) {
             Toast.makeText(this, "Trang này đang được dịch rồi!", Toast.LENGTH_SHORT).show()
             return
@@ -2066,7 +2425,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveBookmark() {
         val url = currentTab().url
-        if (url.isEmpty()) return
+        if (url.isEmpty() || isHomeUrl(url)) {
+            Toast.makeText(this, "Không cần lưu trang chủ nội bộ.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val bookmarks = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toMutableSet() ?: mutableSetOf()
         if (bookmarks.add(url)) {
             prefs.edit().putStringSet(KEY_BOOKMARKS, bookmarks).apply()
@@ -2098,7 +2460,7 @@ class MainActivity : AppCompatActivity() {
         var fontSize = 16f
         val scrollView = ScrollView(this)
         val textView = TextView(this).apply {
-            text = "URL: ${tab.url}\n\nGeckoView không hỗ trợ gọi evaluateJavascript trực tiếp như WebView."
+            text = "URL: ${toDisplayUrl(tab.url)}\n\nGeckoView không hỗ trợ gọi evaluateJavascript trực tiếp như WebView."
             textSize = fontSize
             setPadding(36, 36, 36, 36)
             setLineSpacing(6f, 1.3f)
@@ -2281,7 +2643,7 @@ class MainActivity : AppCompatActivity() {
                 val current = currentTabOrNull()
                 captureCurrentTabSnapshot(current)
                 saveTabsToDisk()
-                current?.url?.takeIf { it.isNotBlank() && it != "about:blank" }?.let {
+                current?.url?.takeIf { isSupportedUrl(it) && !isHomeUrl(it) }?.let {
                     prefs.edit().putString(KEY_LAST_URL, it).apply()
                 }
                 stopDownloadPolling()
@@ -2323,6 +2685,8 @@ class MainActivity : AppCompatActivity() {
         fun px(v: Float) = (v * dp).toInt()
 
         val items = listOf(
+            0 to "Trang chủ",
+            9 to "Menu trang web VN",
             1 to "Tab mới",
             2 to "Đóng tab hiện tại",
             4 to "Tải về",
@@ -2486,6 +2850,8 @@ class MainActivity : AppCompatActivity() {
             row.setOnClickListener {
                 popup.dismiss()
                 when (id) {
+                    0 -> loadUrlOrSearch(HOME_URL)
+                    9 -> showHomeSitesMenuDialog()
                     1 -> createNewTab(HOME_URL)
                     2 -> closeTab(activeTabIndex)
                     4 -> showDownloadsTabDialog()
@@ -2583,6 +2949,8 @@ class MainActivity : AppCompatActivity() {
         exitDialog = null
         tabsDialog?.dismiss()
         tabsDialog = null
+        homeSitesDialog?.dismiss()
+        homeSitesDialog = null
         uiHandler.removeCallbacks(surfaceRecoveryRunnable)
         uiHandler.removeCallbacks(hideSnapshotRunnable)
         uiHandler.removeCallbacks(preloadBackgroundRunnable)
