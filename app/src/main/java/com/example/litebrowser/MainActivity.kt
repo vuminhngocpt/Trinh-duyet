@@ -1993,7 +1993,7 @@ class MainActivity : AppCompatActivity() {
         val items = listOf(
             1 to "Tab mới",
             2 to "Đóng tab hiện tại",
-            4 to "Tab tải về (${downloads.size})",
+            4 to "Tải về",
             5 to "Lưu dấu trang",
             6 to "Xem dấu trang",
             7 to "Dịch trang web",
@@ -2036,8 +2036,8 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.RECTANGLE
                 this.cornerRadius = px(14f).toFloat()
                 if (isExitItem) {
-                    setColor(Color.argb(210, 42, 24, 28))
-                    setStroke(px(1f), Color.argb(160, 255, 82, 82))
+                    setColor(Color.argb(185, 255, 255, 255))
+                    setStroke(strokePx, Color.argb(160, 255, 82, 82))
                 } else {
                     setColor(Color.argb(185, 255, 255, 255))
                     setStroke(strokePx, Color.argb(190, 255, 255, 255))
@@ -2194,25 +2194,32 @@ class MainActivity : AppCompatActivity() {
                 .setDuration(200L)
                 .start()
 
-            if (!isExitItem) {
-                ValueAnimator.ofFloat(0f, 1f).apply {
-                    this.startDelay = startDelay + 30L
-                    duration = 320L
-                    addUpdateListener { anim ->
-                        val t = anim.animatedValue as Float
-                        val alpha = (150 + (105 * t)).toInt().coerceIn(0, 255)
-                        bg.setStroke(strokePx, Color.argb(alpha, 255, 255, 255))
-                        bg.setColor(
-                            Color.argb(
-                                (175 + (45 * t)).toInt().coerceIn(0, 255),
-                                255,
-                                255,
-                                255
-                            )
-                        )
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                this.startDelay = startDelay + 30L
+                duration = 320L
+                addUpdateListener { anim ->
+                    val t = anim.animatedValue as Float
+                    val strokeAlpha = if (isExitItem) {
+                        (140 + (115 * t)).toInt().coerceIn(0, 255)
+                    } else {
+                        (150 + (105 * t)).toInt().coerceIn(0, 255)
                     }
-                    start()
+                    val strokeColor = if (isExitItem) {
+                        Color.argb(strokeAlpha, 255, 82, 82)
+                    } else {
+                        Color.argb(strokeAlpha, 255, 255, 255)
+                    }
+                    bg.setStroke(strokePx, strokeColor)
+                    bg.setColor(
+                        Color.argb(
+                            (175 + (45 * t)).toInt().coerceIn(0, 255),
+                            255,
+                            255,
+                            255
+                        )
+                    )
                 }
+                start()
             }
         }
     }
