@@ -18,25 +18,28 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0;
-      padding: 20px 16px 36px;
+      padding: 18px 16px 36px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
     }
-    .header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 14px;
-    }
-    .brand {
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: -0.2px;
-    }
-    .actions-top {
+    .search-box {
       display: flex;
       gap: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 6px 8px 6px 14px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      margin-bottom: 10px;
+    }
+    .search-box input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-size: 15px;
+      background: transparent;
+      color: var(--text);
     }
     button {
       border: 1px solid var(--border);
@@ -58,26 +61,33 @@
       border-color: #ffd6d6;
       color: var(--danger);
     }
-    .search-box {
+    .engine-row {
       display: flex;
-      gap: 8px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 6px 8px 6px 14px;
-      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-      margin-bottom: 20px;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      margin-bottom: 16px;
+      scrollbar-width: none;
     }
-    .search-box input {
-      flex: 1;
-      border: none;
-      outline: none;
-      font-size: 15px;
-      background: transparent;
-      color: var(--text);
+    .engine-row::-webkit-scrollbar { display: none; }
+    .engine-chip {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .engine-chip.active {
+      background: #e8f0fe;
+      border-color: #b8d0fa;
+      color: var(--accent);
     }
     .section-title {
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
       color: var(--muted);
       text-transform: uppercase;
@@ -101,6 +111,7 @@
       text-align: center;
       box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
       cursor: pointer;
+      user-select: none;
     }
     .icon-wrap {
       width: 44px;
@@ -130,20 +141,10 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .tile-controls {
-      display: none;
-      gap: 4px;
-      margin-top: 8px;
-      width: 100%;
-      justify-content: center;
-    }
-    body.editing .tile-controls {
-      display: flex;
-    }
-    .tile-controls button {
-      padding: 4px 7px;
-      font-size: 11px;
-      border-radius: 8px;
+    .tile.add-tile .icon-wrap {
+      background: #e8f0fe;
+      border-color: #c8dafc;
+      font-size: 22px;
     }
     .modal-backdrop {
       position: fixed;
@@ -182,25 +183,21 @@
     }
     .modal-actions {
       display: flex;
-      justify-content: flex-end;
+      justify-content: space-between;
+      align-items: center;
       gap: 8px;
       margin-top: 6px;
     }
+    .modal-actions-right { display: flex; gap: 8px; }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div class="brand">Menu Việt Nam</div>
-    <div class="actions-top">
-      <button id="btnToggleEdit" type="button">Sửa</button>
-      <button id="btnOpenAdd" class="primary" type="button">+ Thêm</button>
-    </div>
-  </div>
-
   <form class="search-box" id="searchForm">
     <input id="searchInput" type="search" placeholder="Nhập địa chỉ web hoặc từ khóa..." autocomplete="off" />
     <button class="primary" type="submit">Đi</button>
   </form>
+
+  <div class="engine-row" id="engineRow"></div>
 
   <div class="section-title">Trang web phổ biến</div>
   <div class="grid" id="sitesGrid"></div>
@@ -217,14 +214,25 @@
         <input id="siteUrl" type="text" placeholder="https://vnexpress.net" />
       </div>
       <div class="modal-actions">
-        <button id="btnCancelModal" type="button">Hủy</button>
-        <button id="btnSaveModal" class="primary" type="button">Lưu</button>
+        <button id="btnDeleteModal" class="danger-soft" type="button" style="display:none;">Xóa</button>
+        <div class="modal-actions-right">
+          <button id="btnCancelModal" type="button">Hủy</button>
+          <button id="btnSaveModal" class="primary" type="button">Lưu</button>
+        </div>
       </div>
     </div>
   </div>
 
   <script>
     const STORAGE_KEY = "lite_browser_vn_sites_v1";
+    const ENGINE_KEY = "lite_browser_search_engine_v1";
+    const ENGINES = {
+      google: { label: "Google", url: "https://www.google.com/search?q=" },
+      coccoc: { label: "Cốc Cốc", url: "https://coccoc.com/search?query=" },
+      bing: { label: "Bing", url: "https://www.bing.com/search?q=" },
+      duckduckgo: { label: "DuckDuckGo", url: "https://duckduckgo.com/?q=" }
+    };
+
     const DEFAULT_SITES = [
       { id: "vnexpress", name: "VnExpress", url: "https://vnexpress.net" },
       { id: "tuoitre", name: "Tuổi Trẻ", url: "https://tuoitre.vn" },
@@ -241,19 +249,44 @@
     ];
 
     let sites = [];
+    let currentEngine = "google";
     let editingIndex = -1;
-    let isEditMode = false;
 
     function normalizeUrl(raw) {
       const val = (raw || "").trim();
       if (!val) return "";
       if (/^https?:\/\//i.test(val)) return val;
       if (val.includes(".") && !val.includes(" ")) return "https://" + val;
-      return "https://duckduckgo.com/?q=" + encodeURIComponent(val);
+      const engine = ENGINES[currentEngine] || ENGINES.google;
+      return engine.url + encodeURIComponent(val);
     }
 
     function getHost(url) {
       try { return new URL(url).hostname; } catch (_) { return ""; }
+    }
+
+    function loadEngine() {
+      try {
+        const saved = localStorage.getItem(ENGINE_KEY);
+        if (saved && ENGINES[saved]) currentEngine = saved;
+      } catch (_) {}
+    }
+
+    function renderEngines() {
+      const row = document.getElementById("engineRow");
+      row.innerHTML = "";
+      Object.entries(ENGINES).forEach(([key, cfg]) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "engine-chip" + (key === currentEngine ? " active" : "");
+        chip.textContent = cfg.label;
+        chip.onclick = () => {
+          currentEngine = key;
+          try { localStorage.setItem(ENGINE_KEY, key); } catch (_) {}
+          renderEngines();
+        };
+        row.appendChild(chip);
+      });
     }
 
     function loadSites() {
@@ -273,6 +306,35 @@
 
     function saveSites() {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sites)); } catch (_) {}
+    }
+
+    function attachLongPress(el, onLongPress) {
+      let timer = null;
+      let triggered = false;
+      const start = () => {
+        triggered = false;
+        timer = setTimeout(() => {
+          triggered = true;
+          onLongPress();
+        }, 520);
+      };
+      const cancel = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+      el.addEventListener("touchstart", start, { passive: true });
+      el.addEventListener("touchend", cancel);
+      el.addEventListener("touchcancel", cancel);
+      el.addEventListener("mousedown", start);
+      el.addEventListener("mouseup", cancel);
+      el.addEventListener("mouseleave", cancel);
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        onLongPress();
+      });
+      return () => triggered;
     }
 
     function renderGrid() {
@@ -302,40 +364,24 @@
         title.className = "tile-title";
         title.textContent = site.name;
 
-        const controls = document.createElement("div");
-        controls.className = "tile-controls";
-
-        const btnEdit = document.createElement("button");
-        btnEdit.type = "button";
-        btnEdit.textContent = "Sửa";
-        btnEdit.onclick = (e) => { e.stopPropagation(); openModal(idx); };
-
-        const btnDel = document.createElement("button");
-        btnDel.type = "button";
-        btnDel.className = "danger-soft";
-        btnDel.textContent = "Xóa";
-        btnDel.onclick = (e) => {
-          e.stopPropagation();
-          sites.splice(idx, 1);
-          saveSites();
-          renderGrid();
-        };
-
-        controls.appendChild(btnEdit);
-        controls.appendChild(btnDel);
-
         tile.appendChild(iconWrap);
         tile.appendChild(title);
-        tile.appendChild(controls);
 
+        const wasLongPressed = attachLongPress(tile, () => openModal(idx));
         tile.onclick = () => {
-          if (isEditMode) return;
+          if (wasLongPressed()) return;
           const target = normalizeUrl(site.url);
           if (target) window.location.href = target;
         };
 
         grid.appendChild(tile);
       });
+
+      const addTile = document.createElement("div");
+      addTile.className = "tile add-tile";
+      addTile.innerHTML = '<div class="icon-wrap">+</div><div class="tile-title">Thêm trang</div>';
+      addTile.onclick = () => openModal(-1);
+      grid.appendChild(addTile);
     }
 
     function openModal(index) {
@@ -344,15 +390,18 @@
       const titleEl = document.getElementById("modalTitle");
       const nameInput = document.getElementById("siteName");
       const urlInput = document.getElementById("siteUrl");
+      const btnDel = document.getElementById("btnDeleteModal");
 
       if (index >= 0 && sites[index]) {
         titleEl.textContent = "Sửa trang web";
         nameInput.value = sites[index].name;
         urlInput.value = sites[index].url;
+        btnDel.style.display = "inline-block";
       } else {
         titleEl.textContent = "Thêm trang web";
         nameInput.value = "";
         urlInput.value = "https://";
+        btnDel.style.display = "none";
       }
       backdrop.classList.add("open");
       nameInput.focus();
@@ -363,13 +412,15 @@
       editingIndex = -1;
     }
 
-    document.getElementById("btnToggleEdit").onclick = (e) => {
-      isEditMode = !isEditMode;
-      document.body.classList.toggle("editing", isEditMode);
-      e.target.textContent = isEditMode ? "Xong" : "Sửa";
-    };
-    document.getElementById("btnOpenAdd").onclick = () => openModal(-1);
     document.getElementById("btnCancelModal").onclick = closeModal;
+    document.getElementById("btnDeleteModal").onclick = () => {
+      if (editingIndex >= 0 && sites[editingIndex]) {
+        sites.splice(editingIndex, 1);
+        saveSites();
+        renderGrid();
+      }
+      closeModal();
+    };
     document.getElementById("btnSaveModal").onclick = () => {
       const name = document.getElementById("siteName").value.trim();
       const url = normalizeUrl(document.getElementById("siteUrl").value);
@@ -390,6 +441,8 @@
       if (target) window.location.href = target;
     };
 
+    loadEngine();
+    renderEngines();
     loadSites();
     renderGrid();
   </script>
