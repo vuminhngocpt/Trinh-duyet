@@ -367,6 +367,7 @@ class MainActivity : AppCompatActivity() {
             ?: "https://www.google.com/search?q="
     }
 
+    @Suppress("unused")
     private fun showSearchEngineDialog() {
         val currentKey = prefs.getString(KEY_SEARCH_ENGINE, "google")
         val labels = SEARCH_ENGINES.map { (key, name, _) ->
@@ -437,6 +438,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("unused")
     private fun showHomeSitesMenuDialog() {
         homeSitesDialog?.dismiss()
 
@@ -2705,8 +2707,6 @@ class MainActivity : AppCompatActivity() {
 
         val items = listOf(
             0 to "Trang chủ",
-            9 to "Menu trang web VN",
-            10 to "Công cụ tìm kiếm",
             1 to "Tab mới",
             2 to "Đóng tab hiện tại",
             4 to "Tải về",
@@ -2869,8 +2869,6 @@ class MainActivity : AppCompatActivity() {
                 popup.dismiss()
                 when (id) {
                     0 -> loadUrlOrSearch(HOME_URL)
-                    9 -> showHomeSitesMenuDialog()
-                    10 -> showSearchEngineDialog()
                     1 -> createNewTab(HOME_URL)
                     2 -> closeTab(activeTabIndex)
                     4 -> showDownloadsTabDialog()
