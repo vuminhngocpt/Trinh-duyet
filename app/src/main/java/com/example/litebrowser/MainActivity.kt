@@ -1991,15 +1991,11 @@ class MainActivity : AppCompatActivity() {
         val items = listOf(
             1 to "Tab mới",
             2 to "Đóng tab hiện tại",
-            3 to "Tải tệp hiện tại",
             4 to "Tab tải về (${downloads.size})",
             5 to "Lưu dấu trang",
             6 to "Xem dấu trang",
             7 to "Dịch trang web",
             8 to if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính",
-            9 to "Chế độ đọc sách",
-            10 to if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
-            11 to "Tải lại trang chủ",
             12 to "Thoát ứng dụng"
         )
 
@@ -2133,7 +2129,6 @@ class MainActivity : AppCompatActivity() {
                 when (id) {
                     1 -> createNewTab(HOME_URL)
                     2 -> closeTab(activeTabIndex)
-                    3 -> enqueueDownload(tab.url)
                     4 -> showDownloadsTabDialog()
                     5 -> saveBookmark()
                     6 -> showBookmarksDialog()
@@ -2149,13 +2144,6 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                         switchToTab(activeTabIndex)
-                    }
-                    9 -> openReaderMode()
-                    10 -> setFullscreen(!isFullscreen)
-                    11 -> {
-                        tab.url = HOME_URL
-                        tab.hasLoadedOnce = true
-                        session?.loadUri(HOME_URL)
                     }
                     12 -> confirmExitApp()
                 }
