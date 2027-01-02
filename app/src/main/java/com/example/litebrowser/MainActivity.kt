@@ -2156,12 +2156,128 @@ class MainActivity : AppCompatActivity() {
             "Bạn có chắc muốn thoát Lite Browser không?"
         }
 
+        val dp = resources.displayMetrics.density
+        fun px(v: Float) = (v * dp).toInt()
+
         val redColor = Color.parseColor(EXIT_RED_COLOR)
+
+        val panelBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = px(22f).toFloat()
+            setColor(Color.argb(248, 255, 255, 255))
+            setStroke(px(1.2f).coerceAtLeast(1), Color.argb(220, 243, 214, 214))
+        }
+
+        val rootCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = panelBg
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                elevation = px(12f).toFloat()
+            }
+            setPadding(px(18f), px(16f), px(18f), px(14f))
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val badgeBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#FFF2F2"))
+            setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#FFD6D6"))
+        }
+
+        val tvBadge = TextView(this).apply {
+            text = "!"
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(redColor)
+            gravity = Gravity.CENTER
+            background = badgeBg
+            layoutParams = LinearLayout.LayoutParams(px(30f), px(30f)).apply {
+                rightMargin = px(10f)
+            }
+        }
+
+        val tvTitle = TextView(this).apply {
+            text = "Thoát ứng dụng"
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1A1C1E"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        headerRow.addView(tvBadge)
+        headerRow.addView(tvTitle)
+        rootCard.addView(headerRow)
+
+        val tvMessage = TextView(this).apply {
+            text = message
+            textSize = 14f
+            setTextColor(Color.parseColor("#4A4E54"))
+            setLineSpacing(px(3f).toFloat(), 1.15f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = px(12f)
+            }
+        }
+        rootCard.addView(tvMessage)
+
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = px(18f)
+            }
+        }
+
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Thoát ứng dụng")
-            .setMessage(message)
-            .setNegativeButton("Ở lại", null)
-            .setPositiveButton("Thoát") { _, _ ->
+            .setView(rootCard)
+            .create()
+
+        val btnStay = TextView(this).apply {
+            text = "Ở lại"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1A73E8"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = px(12f).toFloat()
+                setColor(Color.parseColor("#F1F5FB"))
+                setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#D5E1F5"))
+            }
+            setPadding(px(16f), px(9f), px(16f), px(9f))
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        val btnExit = TextView(this).apply {
+            text = "Thoát"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = px(12f).toFloat()
+                setColor(redColor)
+                setStroke(px(1f).coerceAtLeast(1), Color.parseColor("#E04343"))
+            }
+            setPadding(px(18f), px(9f), px(18f), px(9f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = px(10f)
+            }
+            setOnClickListener {
+                dialog.dismiss()
                 val current = currentTabOrNull()
                 captureCurrentTabSnapshot(current)
                 saveTabsToDisk()
@@ -2174,10 +2290,22 @@ class MainActivity : AppCompatActivity() {
                 closeAllSessions()
                 finishAffinity()
             }
-            .create()
+        }
+
+        actionBar.addView(btnStay)
+        actionBar.addView(btnExit)
+        rootCard.addView(actionBar)
 
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(redColor)
+            dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    dialog.window?.decorView?.setRenderEffect(
+                        RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP)
+                    )
+                } catch (_: Exception) {
+                }
+            }
         }
         dialog.setOnDismissListener {
             if (exitDialog === dialog) exitDialog = null
