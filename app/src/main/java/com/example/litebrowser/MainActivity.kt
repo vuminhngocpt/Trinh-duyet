@@ -225,8 +225,16 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_LAST_URL = "last_url"
         private const val KEY_HOME_SITES = "home_sites_vn"
+        private const val KEY_SEARCH_ENGINE = "search_engine"
         private const val REQUEST_STORAGE_PERMISSION = 1001
         private const val EXIT_RED_COLOR = "#FF5252"
+
+        private val SEARCH_ENGINES = listOf(
+            Triple("google", "Google", "https://www.google.com/search?q="),
+            Triple("coccoc", "Cốc Cốc", "https://coccoc.com/search?query="),
+            Triple("bing", "Bing", "https://www.bing.com/search?q="),
+            Triple("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=")
+        )
 
         private val DEFAULT_VN_SITES = listOf(
             HomeSite("vnexpress", "VnExpress", "https://vnexpress.net"),
@@ -351,6 +359,29 @@ class MainActivity : AppCompatActivity() {
             tabs.add(BrowserTab(id = nextTabId++, url = initialUrl, title = "Trang chủ"))
         }
         switchToTab(activeTabIndex.coerceIn(0, tabs.lastIndex))
+    }
+
+    private fun currentSearchEnginePrefix(): String {
+        val key = prefs.getString(KEY_SEARCH_ENGINE, "google")
+        return SEARCH_ENGINES.firstOrNull { it.first == key }?.third
+            ?: "https://www.google.com/search?q="
+    }
+
+    private fun showSearchEngineDialog() {
+        val currentKey = prefs.getString(KEY_SEARCH_ENGINE, "google")
+        val labels = SEARCH_ENGINES.map { (key, name, _) ->
+            if (key == currentKey) "$name (Đang chọn)" else name
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Chọn công cụ tìm kiếm")
+            .setItems(labels) { _, which ->
+                val selected = SEARCH_ENGINES[which]
+                prefs.edit().putString(KEY_SEARCH_ENGINE, selected.first).apply()
+                Toast.makeText(this, "Đã chọn ${selected.second}.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     private fun loadHomeSites() {
@@ -482,6 +513,7 @@ class MainActivity : AppCompatActivity() {
                         dialog.dismiss()
                         loadUrlOrSearch(site.url)
                     }
+                    setOnLongClickClickOrEdit(idx) { rebuildList() }
                 }
 
                 val ivLogo = ImageView(this).apply {
@@ -608,6 +640,28 @@ class MainActivity : AppCompatActivity() {
         }
         homeSitesDialog = dialog
         dialog.show()
+    }
+
+    private fun View.setOnLongClickClickOrEdit(index: Int, onChanged: () -> Unit) {
+        setOnLongClickListener {
+            val site = homeSites.getOrNull(index) ?: return@setOnLongClickListener true
+            val options = arrayOf("Sửa trang này", "Xóa trang này", "Thêm trang mới")
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle(site.name)
+                .setItems(options) { _, which ->
+                    when (which) {
+                        0 -> showAddOrEditSiteDialog(editIndex = index, onSaved = onChanged)
+                        1 -> {
+                            homeSites.removeAt(index)
+                            saveHomeSites()
+                            onChanged()
+                        }
+                        2 -> showAddOrEditSiteDialog(editIndex = -1, onSaved = onChanged)
+                    }
+                }
+                .show()
+            true
+        }
     }
 
     private fun showAddOrEditSiteDialog(editIndex: Int, onSaved: () -> Unit) {
@@ -2394,7 +2448,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: UnsupportedEncodingException) {
                     input
                 }
-                "https://duckduckgo.com/?q=$query"
+                "${currentSearchEnginePrefix()}$query"
             }
         }
         val tab = currentTab()
@@ -2425,27 +2479,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("unused")
     private fun saveBookmark() {
         val url = currentTab().url
-        if (url.isEmpty() || isHomeUrl(url)) {
-            Toast.makeText(this, "Không cần lưu trang chủ nội bộ.", Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (url.isEmpty() || isHomeUrl(url)) return
         val bookmarks = prefs.getStringSet(KEY_BOOKMARKS, emptySet())?.toMutableSet() ?: mutableSetOf()
         if (bookmarks.add(url)) {
             prefs.edit().putStringSet(KEY_BOOKMARKS, bookmarks).apply()
-            Toast.makeText(this, "Đã lưu vào Dấu trang!", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, "Trang này đã có trong Dấu trang.", Toast.LENGTH_SHORT).show()
         }
     }
 
+    @Suppress("unused")
     private fun showBookmarksDialog() {
         val bookmarks = prefs.getStringSet(KEY_BOOKMARKS, emptySet()).orEmpty()
-        if (bookmarks.isEmpty()) {
-            Toast.makeText(this, "Chưa có dấu trang nào!", Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (bookmarks.isEmpty()) return
         val items = bookmarks.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Dấu trang đã lưu")
@@ -2455,36 +2502,6 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Đóng", null)
             .show()
-    }
-
-    private fun openReaderMode() {
-        val tab = currentTab()
-        var fontSize = 16f
-        val scrollView = ScrollView(this)
-        val textView = TextView(this).apply {
-            text = "URL: ${toDisplayUrl(tab.url)}\n\nGeckoView không hỗ trợ gọi evaluateJavascript trực tiếp như WebView."
-            textSize = fontSize
-            setPadding(36, 36, 36, 36)
-            setLineSpacing(6f, 1.3f)
-            setBackgroundColor(Color.parseColor("#FAF6E9"))
-            setTextColor(Color.parseColor("#2B2B2B"))
-        }
-        scrollView.addView(textView)
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(tab.title)
-            .setView(scrollView)
-            .setPositiveButton("A+", null)
-            .setNegativeButton("Đóng", null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                fontSize += 2f
-                textView.textSize = fontSize
-            }
-        }
-        dialog.show()
     }
 
     private fun applyDefaultChromeStyle() {
@@ -2689,11 +2706,10 @@ class MainActivity : AppCompatActivity() {
         val items = listOf(
             0 to "Trang chủ",
             9 to "Menu trang web VN",
+            10 to "Công cụ tìm kiếm",
             1 to "Tab mới",
             2 to "Đóng tab hiện tại",
             4 to "Tải về",
-            5 to "Lưu dấu trang",
-            6 to "Xem dấu trang",
             7 to "Dịch trang web",
             8 to if (tab.isDesktopMode) "Chế độ di động" else "Chế độ máy tính",
             12 to "Thoát ứng dụng"
@@ -2854,11 +2870,10 @@ class MainActivity : AppCompatActivity() {
                 when (id) {
                     0 -> loadUrlOrSearch(HOME_URL)
                     9 -> showHomeSitesMenuDialog()
+                    10 -> showSearchEngineDialog()
                     1 -> createNewTab(HOME_URL)
                     2 -> closeTab(activeTabIndex)
                     4 -> showDownloadsTabDialog()
-                    5 -> saveBookmark()
-                    6 -> showBookmarksDialog()
                     7 -> translateCurrentPage()
                     8 -> {
                         tab.isDesktopMode = !tab.isDesktopMode
